@@ -14,13 +14,8 @@
   "devDependencies": {
     "@changesets/cli": "^3.0.3",
     "@types/bun": "latest",
-    "@typescript-eslint/eslint-plugin": "^8.68.0",
-    "@typescript-eslint/parser": "^8.68.0",
     "@typescript/native": "npm:typescript@^7.0.2",
-    "eslint": "^9.39.5",
-    "eslint-config-prettier": "^9.1.2",
-    "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "typescript-eslint": "^8.68.0"
+    "typescript": "npm:@typescript/typescript6@^6.0.2"
   },
   "exports": {
     ".": {
@@ -144,12 +139,12 @@
     "test:fail": "bun test --only-failures",
     "test:coverage": "bun test --coverage",
     "build": "bun run clean && tsc",
-    "typecheck": "tsc -p tsconfig.typecheck.json",
+    "typecheck": "bun check --no-script -p tsconfig.typecheck.json",
     "clean": "rm -rf dist",
     "prepublishOnly": "bun run build",
     "pre-release": "bun run check && bun test && bun run build",
-    "lint": "eslint .",
-    "lint:fix": "eslint . --fix",
+    "lint": "bun lint --no-script",
+    "lint:fix": "bun lint --no-script --fix",
     "format": "bun fmt --no-config",
     "format:check": "bun fmt --check --no-config",
     "check": "bun run lint && bun run format:check",
