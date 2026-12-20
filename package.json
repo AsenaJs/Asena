@@ -105,6 +105,10 @@
       "import": "./dist/lib/test/index.js",
       "types": "./dist/lib/test/index.d.ts"
     },
+    "./arch": {
+      "import": "./dist/lib/arch/index.js",
+      "types": "./dist/lib/arch/index.d.ts"
+    },
     "./devtools": {
       "import": "./dist/lib/devtools/index.js",
       "types": "./dist/lib/devtools/index.d.ts"
@@ -141,7 +145,7 @@
     "typecheck": "bun check --no-script -p tsconfig.typecheck.json",
     "clean": "rm -rf dist",
     "prepublishOnly": "bun run build",
-    "pre-release": "bun run check && bun test && bun run build",
+    "pre-release": "bun run check && bun run build && bun test",
     "lint": "bun lint --no-script",
     "lint:fix": "bun lint --no-script --fix",
     "format": "bun fmt --no-config",
