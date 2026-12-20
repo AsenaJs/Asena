@@ -26,6 +26,15 @@ const getLayerSelectionKind = (layerName: string, selection: LayerSelection): 'c
   throw new Error(`Layer '${layerName}' must be a ComponentSelection or FileSelection`);
 };
 
+const describeEmptyLayers = (
+  layerNames: readonly string[],
+  populated: ReadonlySet<string>,
+): { emptySelection: boolean; selectionDescription: string } => {
+  const empty = layerNames.filter((name) => !populated.has(name));
+
+  return { emptySelection: empty.length > 0, selectionDescription: `layers: ${empty.join(', ')}` };
+};
+
 /**
  * Builds an {@link ArchRule} enforcing directed access constraints between named layers.
  *
@@ -76,7 +85,6 @@ export const createLayeredRule = <L extends string>(
 
   if (resolvedKind === 'component') {
     const layerByComponent = new Map<ArchComponent, L>();
-    const allLayeredComponents: ArchComponent[] = [];
 
     for (const layerName of layerNames) {
       const sel = options.layers[layerName] as ComponentSelection;
@@ -89,7 +97,6 @@ export const createLayeredRule = <L extends string>(
         }
 
         layerByComponent.set(comp, layerName);
-        allLayeredComponents.push(comp);
       }
     }
 
@@ -100,10 +107,6 @@ export const createLayeredRule = <L extends string>(
       allowEmptySelection: false,
       ignores: [],
       evaluate: (desc) => {
-        if (allLayeredComponents.length === 0) {
-          return { emptySelection: true, selectionDescription: 'layered components', violations: [] };
-        }
-
         const violations: ArchViolation[] = [];
 
         for (const [comp, fromLayer] of layerByComponent) {
@@ -150,13 +153,12 @@ export const createLayeredRule = <L extends string>(
           }
         }
 
-        return { emptySelection: false, selectionDescription: 'layered components', violations };
+        return { ...describeEmptyLayers(layerNames, new Set(layerByComponent.values())), violations };
       },
     });
   }
 
   const layerByFile = new Map<ArchFile, L>();
-  const allLayeredFiles: ArchFile[] = [];
 
   for (const layerName of layerNames) {
     const sel = options.layers[layerName] as FileSelection;
@@ -169,7 +171,6 @@ export const createLayeredRule = <L extends string>(
       }
 
       layerByFile.set(file, layerName);
-      allLayeredFiles.push(file);
     }
   }
 
@@ -180,10 +181,6 @@ export const createLayeredRule = <L extends string>(
     allowEmptySelection: false,
     ignores: [],
     evaluate: (desc) => {
-      if (allLayeredFiles.length === 0) {
-        return { emptySelection: true, selectionDescription: 'layered files', violations: [] };
-      }
-
       const violations: ArchViolation[] = [];
 
       for (const [file, fromLayer] of layerByFile) {
@@ -222,7 +219,7 @@ export const createLayeredRule = <L extends string>(
         }
       }
 
-      return { emptySelection: false, selectionDescription: 'layered files', violations };
+      return { ...describeEmptyLayers(layerNames, new Set(layerByFile.values())), violations };
     },
   });
 };

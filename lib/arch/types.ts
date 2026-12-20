@@ -191,7 +191,7 @@ export interface ArchRule {
   as(description: string): ArchRule;
   /** Suppresses matching violations with an explanation; an unmatched entry fails the rule. */
   ignoring(subject: string | RegExp, reason: string): ArchRule;
-  /** Allows the rule's subject selection to be empty without failing. */
+  /** Allows the rule's subject, `dependOn`/`beDeclaredIn` target, or layers to be empty without failing. */
   allowEmpty(): ArchRule;
   /** Freezes existing violations in `<root>/<baselineDir>/<id>.json`. */
   freeze(id: string): ArchRule;
@@ -241,7 +241,10 @@ export interface ComponentShould {
   resolveInjections(): ArchRule;
   /** Asserts each selected component is exported from its declaring module. */
   beExported(): ArchRule;
-  /** Asserts every injected field is referenced in the class or its subclasses. */
+  /**
+   * Asserts every injected field is referenced in the class or its subclasses. Fields declared by a
+   * package base class and components written in `.tsx`/`.jsx` files are not checked.
+   */
   useEveryInjection(): ArchRule;
   /** Asserts each component's name matches `pattern`. */
   haveNameMatching(pattern: string | RegExp): ArchRule;

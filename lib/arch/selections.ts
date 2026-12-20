@@ -5,7 +5,8 @@ import type { Class } from '../server/types';
 import { findShortestCycles, findShortestPathToAny, formatDependencyEdge, suggestIntermediaryService } from './graph';
 import type { ArchProjectData, InternalFileRecord } from './internal';
 import { createRule, type InternalArchRule } from './rule';
-import { findNewExpressions, findTokenSequenceLines } from './source';
+import { getPrototypeChainOf } from '../utils/typedMetadata';
+import { findConstructions, findReferenceLines } from './source';
 import type {
   ArchComponent,
   ArchDependencyKind,
@@ -78,7 +79,7 @@ const matchesPathGlob = (routePath: string, glob: string): boolean => {
 
 const matchesStringOrRegExp = (value: string, pattern: string | RegExp): boolean => {
   if (pattern instanceof RegExp) {
-    return pattern.test(value);
+    return value.search(pattern) !== -1;
   }
 
   return matchesGlob(value, pattern);
@@ -308,32 +309,41 @@ const isFieldUsedInClassOrSubclasses = (data: ArchProjectData, comp: ArchCompone
   }
 
   if (!member) {
-    for (const other of data.components) {
-      if (other !== comp && comp.Class.prototype instanceof other.Class) {
-        const baseRec = data.componentRecordByComponent.get(other);
+    const ancestorNames = new Set(
+      getPrototypeChainOf(comp.Class)
+        .filter((link) => link !== comp.Class)
+        .map((link) => (link as Class).name),
+    );
+    let declaredInProject = false;
 
-        if (baseRec?.outline && baseRec.fileRecord && !baseRec.fileRecord.parsed.isJsx) {
-          const baseMember = baseRec.outline.members.find((m) => m.name === fieldName && m.kind === 'field');
+    for (const { parsed } of data.fileRecordByPath.values()) {
+      for (const base of parsed.classes) {
+        if (!ancestorNames.has(base.name)) {
+          continue;
+        }
 
-          if (baseMember) {
-            const baseTokens = baseRec.fileRecord.parsed.tokens;
+        if (parsed.isJsx) {
+          return true;
+        }
 
-            for (
-              let i = baseRec.outline.bodyStartTokenIndex;
-              i <= baseRec.outline.bodyEndTokenIndex && i < baseTokens.length;
-              i += 1
-            ) {
-              if (i >= baseMember.startTokenIndex && i <= baseMember.endTokenIndex) {
-                continue;
-              }
+        const baseMember = base.members.find((m) => m.name === fieldName && m.kind === 'field');
 
-              if (baseTokens[i].kind === 'identifier' && baseTokens[i].value === fieldName) {
-                return true;
-              }
-            }
+        declaredInProject ||= baseMember !== undefined;
+
+        for (let i = base.bodyStartTokenIndex; i <= base.bodyEndTokenIndex && i < parsed.tokens.length; i += 1) {
+          if (baseMember && i >= baseMember.startTokenIndex && i <= baseMember.endTokenIndex) {
+            continue;
+          }
+
+          if (parsed.tokens[i]?.kind === 'identifier' && parsed.tokens[i].value === fieldName) {
+            return true;
           }
         }
       }
+    }
+
+    if (!declaredInProject) {
+      return true;
     }
   }
 
@@ -381,12 +391,8 @@ const isFieldUsedInClassOrSubclasses = (data: ArchProjectData, comp: ArchCompone
 const findConstructedComponentsInFile = (
   data: ArchProjectData,
   fileRecord: InternalFileRecord,
-): { component: ArchComponent; line: number }[] => {
-  if (fileRecord.parsed.isJsx) {
-    return [];
-  }
-
-  const newExprs = findNewExpressions(fileRecord.parsed.tokens);
+): { component: ArchComponent; line: number | null }[] => {
+  const newExprs = findConstructions(fileRecord.parsed);
 
   if (newExprs.length === 0) {
     return [];
@@ -429,7 +435,7 @@ const findConstructedComponentsInFile = (
     }
   }
 
-  const matches: { component: ArchComponent; line: number }[] = [];
+  const matches: { component: ArchComponent; line: number | null }[] = [];
 
   for (const expr of newExprs) {
     if (expr.qualifier === null) {
@@ -470,6 +476,7 @@ export const createComponentSelection = (
   const buildRule = (
     conditionDescription: string,
     evaluator: (subjects: readonly ArchComponent[], ruleDescription: string) => readonly ArchViolation[],
+    requiredTarget?: ComponentSelection,
   ): InternalArchRule =>
     createRule({
       root: data.root,
@@ -482,6 +489,14 @@ export const createComponentSelection = (
 
         if (subjects.length === 0) {
           return { emptySelection: true, selectionDescription: description, violations: [] };
+        }
+
+        if (requiredTarget?.toArray().length === 0) {
+          return {
+            emptySelection: true,
+            selectionDescription: getSelectionDescription(requiredTarget, 'target components'),
+            violations: [],
+          };
         }
 
         return {
@@ -502,108 +517,112 @@ export const createComponentSelection = (
     const transitive = options?.transitive ?? false;
     const verb = negated ? 'should not depend on' : 'should depend on';
 
-    return buildRule(`${verb} ${targetDesc}`, (subjects, ruleDesc) => {
-      const targets = new Set<ArchComponent>(targetSelection.toArray());
-      const violations: ArchViolation[] = [];
+    return buildRule(
+      `${verb} ${targetDesc}`,
+      (subjects, ruleDesc) => {
+        const targets = new Set<ArchComponent>(targetSelection.toArray());
+        const violations: ArchViolation[] = [];
 
-      const getNeighbors = (comp: ArchComponent): ArchComponent[] => {
-        const next: ArchComponent[] = [];
+        const getNeighbors = (comp: ArchComponent): ArchComponent[] => {
+          const next: ArchComponent[] = [];
 
-        for (const dep of comp.dependencies) {
-          if (!viaSet.has(dep.kind)) continue;
+          for (const dep of comp.dependencies) {
+            if (!viaSet.has(dep.kind)) continue;
 
-          for (const t of dep.targets) {
-            if (t !== comp) {
-              next.push(t);
+            for (const t of dep.targets) {
+              if (t !== comp) {
+                next.push(t);
+              }
             }
           }
-        }
 
-        return next;
-      };
+          return next;
+        };
 
-      for (const comp of subjects) {
-        if (negated) {
-          if (!transitive) {
-            for (const dep of comp.dependencies) {
-              if (!viaSet.has(dep.kind)) continue;
+        for (const comp of subjects) {
+          if (negated) {
+            if (!transitive) {
+              for (const dep of comp.dependencies) {
+                if (!viaSet.has(dep.kind)) continue;
 
-              for (const t of dep.targets) {
-                if (!targets.has(t)) continue;
+                for (const t of dep.targets) {
+                  if (!targets.has(t)) continue;
 
-                const help = suggestIntermediaryService(data.components, comp, t, targets);
+                  const help = suggestIntermediaryService(data.components, comp, t, targets);
 
-                violations.push({
-                  rule: ruleDesc,
-                  subject: comp.name,
-                  message: formatDependencyEdge(comp, dep.kind, dep.field, dep.targetName, t.name),
-                  file: comp.file,
-                  line: dep.line ?? comp.line,
-                  key: `${comp.name}:${dep.kind}:${dep.field ?? ''}:${t.name}`,
-                  ...(help ? { help } : {}),
-                });
+                  violations.push({
+                    rule: ruleDesc,
+                    subject: comp.name,
+                    message: formatDependencyEdge(comp, dep.kind, dep.field, dep.targetName, t.name),
+                    file: comp.file,
+                    line: dep.line ?? comp.line,
+                    key: `${comp.name}:${dep.kind}:${dep.field ?? ''}:${t.name}`,
+                    ...(help ? { help } : {}),
+                  });
+                }
+              }
+            } else {
+              const pathToTarget = findShortestPathToAny(comp, targets, getNeighbors, (c) => c.name);
+
+              if (pathToTarget && pathToTarget.length >= 2) {
+                const firstHop = pathToTarget[1];
+                const finalTarget = pathToTarget[pathToTarget.length - 1];
+                const firstDep = comp.dependencies.find((d) => viaSet.has(d.kind) && d.targets.includes(firstHop));
+                const help = suggestIntermediaryService(data.components, comp, finalTarget, targets);
+
+                if (pathToTarget.length === 2 && firstDep) {
+                  violations.push({
+                    rule: ruleDesc,
+                    subject: comp.name,
+                    message: formatDependencyEdge(
+                      comp,
+                      firstDep.kind,
+                      firstDep.field,
+                      firstDep.targetName,
+                      finalTarget.name,
+                    ),
+                    file: comp.file,
+                    line: firstDep.line ?? comp.line,
+                    key: `${comp.name}:transitive:${finalTarget.name}`,
+                    ...(help ? { help } : {}),
+                  });
+                } else {
+                  const chain = pathToTarget.map((c) => c.name).join(' → ');
+
+                  violations.push({
+                    rule: ruleDesc,
+                    subject: comp.name,
+                    message: `${comp.name} transitively depends on ${finalTarget.name} (${chain})`,
+                    file: comp.file,
+                    line: firstDep?.line ?? comp.line,
+                    key: `${comp.name}:transitive:${finalTarget.name}`,
+                    ...(help ? { help } : {}),
+                  });
+                }
               }
             }
           } else {
-            const pathToTarget = findShortestPathToAny(comp, targets, getNeighbors, (c) => c.name);
+            const depends = !transitive
+              ? comp.dependencies.some((dep) => viaSet.has(dep.kind) && dep.targets.some((t) => targets.has(t)))
+              : findShortestPathToAny(comp, targets, getNeighbors, (c) => c.name) !== null;
 
-            if (pathToTarget && pathToTarget.length >= 2) {
-              const firstHop = pathToTarget[1];
-              const finalTarget = pathToTarget[pathToTarget.length - 1];
-              const firstDep = comp.dependencies.find((d) => viaSet.has(d.kind) && d.targets.includes(firstHop));
-              const help = suggestIntermediaryService(data.components, comp, finalTarget, targets);
-
-              if (pathToTarget.length === 2 && firstDep) {
-                violations.push({
-                  rule: ruleDesc,
-                  subject: comp.name,
-                  message: formatDependencyEdge(
-                    comp,
-                    firstDep.kind,
-                    firstDep.field,
-                    firstDep.targetName,
-                    finalTarget.name,
-                  ),
-                  file: comp.file,
-                  line: firstDep.line ?? comp.line,
-                  key: `${comp.name}:transitive:${finalTarget.name}`,
-                  ...(help ? { help } : {}),
-                });
-              } else {
-                const chain = pathToTarget.map((c) => c.name).join(' → ');
-
-                violations.push({
-                  rule: ruleDesc,
-                  subject: comp.name,
-                  message: `${comp.name} transitively depends on ${finalTarget.name} (${chain})`,
-                  file: comp.file,
-                  line: firstDep?.line ?? comp.line,
-                  key: `${comp.name}:transitive:${finalTarget.name}`,
-                  ...(help ? { help } : {}),
-                });
-              }
+            if (!depends) {
+              violations.push({
+                rule: ruleDesc,
+                subject: comp.name,
+                message: `${comp.name} does not depend on any component in ${targetDesc}`,
+                file: comp.file,
+                line: comp.line,
+                key: `${comp.name}:missing-dep:${targetDesc}`,
+              });
             }
           }
-        } else {
-          const depends = !transitive
-            ? comp.dependencies.some((dep) => viaSet.has(dep.kind) && dep.targets.some((t) => targets.has(t)))
-            : findShortestPathToAny(comp, targets, getNeighbors, (c) => c.name) !== null;
-
-          if (!depends) {
-            violations.push({
-              rule: ruleDesc,
-              subject: comp.name,
-              message: `${comp.name} does not depend on any component in ${targetDesc}`,
-              file: comp.file,
-              line: comp.line,
-              key: `${comp.name}:missing-dep:${targetDesc}`,
-            });
-          }
         }
-      }
 
-      return violations;
-    });
+        return violations;
+      },
+      targetSelection,
+    );
   };
 
   const makeBeDependedOnRule = (negated: boolean): ArchRule =>
@@ -1222,7 +1241,7 @@ export const createRouteSelection = (
         false,
         `have path matching ${formatPattern(pattern)}`,
         `path:${formatPattern(pattern)}`,
-        (r) => (pattern instanceof RegExp ? pattern.test(r.path) : matchesPathGlob(r.path, pattern)),
+        (r) => (pattern instanceof RegExp ? r.path.search(pattern) !== -1 : matchesPathGlob(r.path, pattern)),
         (r) => `${routeSubject(r)} path '${r.path}' does not match ${formatPattern(pattern)}`,
       ),
     satisfy: (predDesc, predicate) =>
@@ -1276,7 +1295,7 @@ export const createRouteSelection = (
         true,
         `have path matching ${formatPattern(pattern)}`,
         `not-path:${formatPattern(pattern)}`,
-        (r) => (pattern instanceof RegExp ? pattern.test(r.path) : matchesPathGlob(r.path, pattern)),
+        (r) => (pattern instanceof RegExp ? r.path.search(pattern) !== -1 : matchesPathGlob(r.path, pattern)),
         (r) => `${routeSubject(r)} path '${r.path}' matches forbidden pattern ${formatPattern(pattern)}`,
       ),
     satisfy: (predDesc, predicate) =>
@@ -1351,6 +1370,7 @@ export const createFileSelection = (
   const buildRule = (
     conditionDescription: string,
     evaluator: (subjects: readonly ArchFile[], ruleDescription: string) => readonly ArchViolation[],
+    requiredTarget?: FileSelection,
   ): InternalArchRule =>
     createRule({
       root: data.root,
@@ -1365,6 +1385,14 @@ export const createFileSelection = (
           return { emptySelection: true, selectionDescription: description, violations: [] };
         }
 
+        if (requiredTarget?.toArray().length === 0) {
+          return {
+            emptySelection: true,
+            selectionDescription: getSelectionDescription(requiredTarget, 'target files'),
+            violations: [],
+          };
+        }
+
         return {
           emptySelection: false,
           selectionDescription: description,
@@ -1376,38 +1404,42 @@ export const createFileSelection = (
   const makeDependOnRule = (negated: boolean, targetFiles: FileSelection): ArchRule => {
     const targetDesc = getSelectionDescription(targetFiles, 'selected files');
 
-    return buildRule(`${negated ? 'should not' : 'should'} depend on ${targetDesc}`, (subjects, ruleDesc) => {
-      const targets = new Set<ArchFile>(targetFiles.toArray());
-      const violations: ArchViolation[] = [];
+    return buildRule(
+      `${negated ? 'should not' : 'should'} depend on ${targetDesc}`,
+      (subjects, ruleDesc) => {
+        const targets = new Set<ArchFile>(targetFiles.toArray());
+        const violations: ArchViolation[] = [];
 
-      for (const file of subjects) {
-        const edges = collectFileDependencies(data, file, true).filter((edge) => targets.has(edge.target));
+        for (const file of subjects) {
+          const edges = collectFileDependencies(data, file, true).filter((edge) => targets.has(edge.target));
 
-        if (negated) {
-          for (const edge of edges) {
+          if (negated) {
+            for (const edge of edges) {
+              violations.push({
+                rule: ruleDesc,
+                subject: file.path,
+                message: edge.detail,
+                file: file.path,
+                line: edge.line,
+                key: `${file.path}:dep:${edge.kind}:${edge.target.path}`,
+              });
+            }
+          } else if (edges.length === 0) {
             violations.push({
               rule: ruleDesc,
               subject: file.path,
-              message: edge.detail,
+              message: `${file.path} does not depend on any file in ${targetDesc}`,
               file: file.path,
-              line: edge.line,
-              key: `${file.path}:dep:${edge.kind}:${edge.target.path}`,
+              line: 1,
+              key: `${file.path}:missing-file-dep:${targetDesc}`,
             });
           }
-        } else if (edges.length === 0) {
-          violations.push({
-            rule: ruleDesc,
-            subject: file.path,
-            message: `${file.path} does not depend on any file in ${targetDesc}`,
-            file: file.path,
-            line: 1,
-            key: `${file.path}:missing-file-dep:${targetDesc}`,
-          });
         }
-      }
 
-      return violations;
-    });
+        return violations;
+      },
+      targetFiles,
+    );
   };
 
   const makeImportPackageRule = (negated: boolean, glob: string): ArchRule =>
@@ -1449,7 +1481,7 @@ export const createFileSelection = (
 
       for (const file of subjects) {
         const record = data.fileRecordByPath.get(file.path);
-        const lines = record ? findTokenSequenceLines(record.parsed.tokens, name) : [];
+        const lines = record ? findReferenceLines(record.parsed, name) : [];
 
         if (negated) {
           for (const line of lines) {
@@ -1695,6 +1727,7 @@ export const createMethodSelection = (
   const buildRule = (
     conditionDescription: string,
     evaluator: (subjects: readonly ArchMethod[], ruleDescription: string) => readonly ArchViolation[],
+    requiredTarget?: ComponentSelection,
   ): InternalArchRule =>
     createRule({
       root: data.root,
@@ -1707,6 +1740,14 @@ export const createMethodSelection = (
 
         if (subjects.length === 0) {
           return { emptySelection: true, selectionDescription: description, violations: [] };
+        }
+
+        if (requiredTarget?.toArray().length === 0) {
+          return {
+            emptySelection: true,
+            selectionDescription: getSelectionDescription(requiredTarget, 'target components'),
+            violations: [],
+          };
         }
 
         return {
@@ -1786,20 +1827,24 @@ export const createMethodSelection = (
     beDeclaredIn: (components) => {
       const compDesc = getSelectionDescription(components, 'selected components');
 
-      return buildRule(`should not be declared in ${compDesc}`, (subjects, ruleDesc) => {
-        const forbidden = new Set(components.toArray());
+      return buildRule(
+        `should not be declared in ${compDesc}`,
+        (subjects, ruleDesc) => {
+          const forbidden = new Set(components.toArray());
 
-        return subjects
-          .filter((m) => forbidden.has(m.component))
-          .map((m) => ({
-            rule: ruleDesc,
-            subject: methodSubject(m),
-            message: `${methodSubject(m)} is declared in forbidden ${m.component.name}`,
-            file: m.component.file,
-            line: m.line ?? m.component.line,
-            key: `${m.component.name}.${m.name}:not-declared-in:${compDesc}`,
-          }));
-      });
+          return subjects
+            .filter((m) => forbidden.has(m.component))
+            .map((m) => ({
+              rule: ruleDesc,
+              subject: methodSubject(m),
+              message: `${methodSubject(m)} is declared in forbidden ${m.component.name}`,
+              file: m.component.file,
+              line: m.line ?? m.component.line,
+              key: `${m.component.name}.${m.name}:not-declared-in:${compDesc}`,
+            }));
+        },
+        components,
+      );
     },
     haveNameMatching: (pattern) =>
       makeSimpleMethodRule(

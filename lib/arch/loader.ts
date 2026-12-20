@@ -179,7 +179,7 @@ const matchesGlob = (value: string, pattern: string): boolean => new Bun.Glob(pa
 
 const matchesStringOrRegExp = (value: string, pattern: string | RegExp): boolean => {
   if (pattern instanceof RegExp) {
-    return pattern.test(value);
+    return value.search(pattern) !== -1;
   }
 
   return matchesGlob(value, pattern);
@@ -635,7 +635,9 @@ export const loadArchProjectData = async (options: ArchProjectOptions = {}): Pro
     if (rootFile) {
       absEntry = path.resolve(root, rootFile);
 
-      if (fs.existsSync(absEntry) && fs.statSync(absEntry).isFile()) {
+      if (!fs.existsSync(absEntry) || !fs.statSync(absEntry).isFile()) {
+        throw new ArchLoadError([...issues, { file: null, message: `rootFile '${rootFile}' does not exist` }]);
+      } else {
         const relEntry = toRelativePosix(root, absEntry);
 
         entryFilePath = relEntry;

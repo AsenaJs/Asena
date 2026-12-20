@@ -49,7 +49,7 @@ const sortViolations = (violations: readonly ArchViolation[]): ArchViolation[] =
 
 const matchesIgnoreSubject = (subject: string, matcher: string | RegExp): boolean => {
   if (matcher instanceof RegExp) {
-    return matcher.test(subject);
+    return subject.search(matcher) !== -1;
   }
 
   if (matcher.includes('*') || matcher.includes('?') || matcher.includes('{')) {
@@ -126,10 +126,11 @@ export interface InternalArchRule extends ArchRule {
 export const createRule = (config: RuleConfig): InternalArchRule => {
   const check = (): readonly ArchViolation[] => {
     const evaluated = config.evaluate(config.description);
-    let raw: ArchViolation[] = [];
+    const selectionProblems: ArchViolation[] = [];
+    let raw: ArchViolation[] = evaluated.violations.map((v) => ({ ...v, rule: config.description }));
 
     if (evaluated.emptySelection && !config.allowEmptySelection) {
-      raw.push({
+      selectionProblems.push({
         rule: config.description,
         subject: '<empty selection>',
         message: `selection '${evaluated.selectionDescription}' matched no items (call .allowEmpty() if an empty selection is expected)`,
@@ -137,8 +138,6 @@ export const createRule = (config: RuleConfig): InternalArchRule => {
         line: null,
         key: `empty-selection:${config.description}`,
       });
-    } else {
-      raw = evaluated.violations.map((v) => ({ ...v, rule: config.description }));
     }
 
     if (config.ignores.length > 0) {
@@ -165,7 +164,7 @@ export const createRule = (config: RuleConfig): InternalArchRule => {
           const entry = config.ignores[idx];
           const label = entry.matcher instanceof RegExp ? entry.matcher.toString() : `'${entry.matcher}'`;
 
-          kept.push({
+          selectionProblems.push({
             rule: config.description,
             subject: entry.matcher instanceof RegExp ? entry.matcher.toString() : entry.matcher,
             message: `unmatched ignoring(${label}) entry (reason: ${entry.reason})`,
@@ -180,9 +179,9 @@ export const createRule = (config: RuleConfig): InternalArchRule => {
       raw = kept;
     }
 
-    const sorted = sortViolations(raw);
+    const sorted = sortViolations([...selectionProblems, ...raw]);
 
-    if (config.baselineId !== undefined) {
+    if (config.baselineId !== undefined && selectionProblems.length === 0) {
       if (!baselineEvaluator) {
         throw new Error('Baseline evaluator is not initialized');
       }

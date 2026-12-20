@@ -21,14 +21,80 @@ import {
 export interface ParsedSourceFile {
   isJsx: boolean;
   lines: number;
+  /** For `.tsx`/`.jsx` these are the tokens of the transpiled code, so their positions do not match the source. */
   tokens: readonly Token[];
   imports: readonly SourceImport[];
   classes: readonly SourceClassOutline[];
+  /** Original text of a `.tsx`/`.jsx` file, `null` otherwise. */
+  jsxSource: string | null;
 }
 
+const tokenizeJsx = (source: string, loader: 'tsx' | 'jsx'): Token[] =>
+  tokenize(
+    new Bun.Transpiler({
+      loader,
+      deadCodeElimination: false,
+      define: { 'process.env.NODE_ENV': 'process.env.NODE_ENV' },
+      tsconfig: JSON.stringify({ compilerOptions: { verbatimModuleSyntax: true, experimentalDecorators: true } }),
+    }).transformSync(source),
+  );
+
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const findSourceLines = (source: string, words: readonly string[], separator: string, count: number) => {
+  const pattern = new RegExp(`(?<![\\w$.])${words.map(escapeRegExp).join(separator)}(?![\\w$])`, 'g');
+  const lines = [...source.matchAll(pattern)].map((match) => countLines(source.slice(0, match.index + 1)));
+
+  return lines.length === count ? lines : new Array<null>(count).fill(null);
+};
+
 /**
- * Parses a source file once into line count, tokens (empty for `.tsx`/`.jsx`),
- * imports, and class outlines.
+ * Finds where a file references `name`. A `.tsx`/`.jsx` match carries `null` when its source line
+ * cannot be told apart from comments or text.
+ *
+ * @param parsed - Parsed source file
+ * @param name - Reference expression such as `'process.env'`
+ * @returns One entry per reference
+ */
+export const findReferenceLines = (parsed: ParsedSourceFile, name: string): (number | null)[] => {
+  const lines = findTokenSequenceLines(parsed.tokens, name);
+
+  return parsed.jsxSource === null
+    ? lines
+    : findSourceLines(parsed.jsxSource, name.split('.'), '\\s*\\.\\s*', lines.length);
+};
+
+/**
+ * Finds `new X()` expressions of a file, with the same line rule as {@link findReferenceLines}.
+ *
+ * @param parsed - Parsed source file
+ * @returns One entry per expression
+ */
+export const findConstructions = (
+  parsed: ParsedSourceFile,
+): { name: string; qualifier: string | null; line: number | null }[] => {
+  const expressions = findNewExpressions(parsed.tokens);
+  const { jsxSource } = parsed;
+
+  if (jsxSource === null) {
+    return expressions;
+  }
+
+  const taken = new Map<string, number>();
+
+  return expressions.map(({ name, qualifier }) => {
+    const target = qualifier === null ? name : `${qualifier}.${name}`;
+    const index = taken.get(target) ?? 0;
+    const count = expressions.filter((other) => other.name === name && other.qualifier === qualifier).length;
+
+    taken.set(target, index + 1);
+
+    return { name, qualifier, line: findSourceLines(jsxSource, ['new', target], '\\s+', count)[index] };
+  });
+};
+
+/**
+ * Parses a source file once into line count, tokens, imports, and class outlines.
  *
  * @param source - Source text
  * @param filePath - File path used to distinguish `.tsx`/`.jsx` from `.ts`/`.js`
@@ -39,12 +105,23 @@ export const parseSourceFile = (source: string, filePath = 'file.ts'): ParsedSou
   const lines = countLines(source);
 
   if (isJsx) {
+    const tokens = tokenizeJsx(source, filePath.endsWith('.tsx') ? 'tsx' : 'jsx');
+    const transpiledImports = extractImportsFromTokens(tokens);
+
     return {
       isJsx: true,
       lines,
-      tokens: [],
-      imports: extractImports(source, filePath),
+      tokens,
+      imports: extractImports(source, filePath).map((imp) =>
+        imp.typeOnly || imp.kind !== 'import'
+          ? imp
+          : {
+              ...imp,
+              bindings: transpiledImports.filter((t) => t.specifier === imp.specifier).flatMap((t) => t.bindings),
+            },
+      ),
       classes: extractClassOutlines(source, filePath),
+      jsxSource: source,
     };
   }
 
@@ -56,6 +133,7 @@ export const parseSourceFile = (source: string, filePath = 'file.ts'): ParsedSou
     tokens,
     imports: extractImportsFromTokens(tokens),
     classes: extractClassOutlinesFromTokens(tokens),
+    jsxSource: null,
   };
 };
 
