@@ -1,5 +1,11 @@
 # @asenajs/asena
 
+## 0.13.2
+
+### Patch Changes
+
+- fb5205d: Add the `@asenajs/asena/arch` architecture testing subpath for asserting IoC dependency, route, file, method, layered/onion/diagram, module, and baseline rules in `bun test`. `app.rule()` turns a custom check into a rule, so applications and packages can ship their own.
+
 ## 0.13.1
 
 ### Patch Changes
