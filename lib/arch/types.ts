@@ -183,6 +183,26 @@ export interface ArchViolation {
   help?: string;
 }
 
+/** Anything a selection can hold. */
+export type ArchSubject = ArchComponent | ArchRoute | ArchFile | ArchMethod;
+
+/** One problem reported by a custom rule's check. */
+export interface ArchFinding {
+  /** Explanation of what is wrong. */
+  message: string;
+  /** Offending source file relative to `root`. Defaults to the subject's file. */
+  file?: string;
+  /** 1-based line number in `file`. Defaults to the subject's line unless `file` is given. */
+  line?: number | null;
+  /**
+   * Identifies this problem within its subject in a frozen baseline. Defaults to `message`; set it
+   * when the message contains text that changes, such as a count or a line number.
+   */
+  key?: string;
+  /** Optional remediation hint. */
+  help?: string;
+}
+
 /** An immutable, synchronous architecture rule. */
 export interface ArchRule {
   /** Attaches a human-readable rationale displayed when the rule fails. */
@@ -574,6 +594,27 @@ export interface ArchProject {
   files(): FileSelection;
   /** Selects all prototype methods on discovered components. */
   methods(): MethodSelection;
+  /**
+   * Creates a rule from a custom check, for conditions the built-in assertions do not cover.
+   * `check` runs once per subject of `selection` and returns nothing when the subject is fine.
+   * The result supports `because`, `ignoring`, `allowEmpty` and `freeze` like any other rule.
+   *
+   * @example
+   * ```typescript
+   * const TRANSACTIONS = Symbol.for('asena:drizzle:transaction:methods');
+   *
+   * app.rule('transactions start in services', app.methods().withMetadata(TRANSACTIONS), (method) =>
+   *   method.component.kind === 'service'
+   *     ? null
+   *     : { message: `${method.component.name}.${method.name} starts a transaction outside a service` },
+   * );
+   * ```
+   */
+  rule<T extends ArchSubject>(
+    description: string,
+    selection: BaseSelection<T, unknown>,
+    check: (subject: T) => ArchFinding | readonly ArchFinding[] | null | undefined,
+  ): ArchRule;
   /** Evaluates every rule and throws a single {@link ArchRuleError} aggregating all failures. */
   verify(rules: readonly ArchRule[]): void;
   /** Creates a rule enforcing directed access between named layers. */

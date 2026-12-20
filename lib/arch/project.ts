@@ -1,5 +1,6 @@
 import './baseline';
 import { createDiagramRule, createLayeredRule, createOnionRule } from './architectures';
+import { createCustomRule } from './custom-rule';
 import { exportProjectToDot, exportProjectToJSON, exportProjectToMermaid } from './export';
 import type { ArchProjectData } from './internal';
 import { registerProjectFactory } from './loader';
@@ -47,6 +48,7 @@ export const createArchProject = (data: ArchProjectData): ArchProject => {
     routes: () => createRouteSelection(data, 'routes', () => data.routes),
     files: () => createFileSelection(data, 'files', () => data.files),
     methods: () => createMethodSelection(data, 'methods', () => data.methods),
+    rule: (description, selection, check) => createCustomRule(data, description, selection, check),
     verify: (rules) => verifyRules(rules),
     layered: (options) => createLayeredRule(data, options),
     onion: (options) => createOnionRule(data, options),

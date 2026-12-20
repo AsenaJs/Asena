@@ -109,12 +109,25 @@ const normalizeRoutePath = (routePath: string): string => {
   return trimmed.replace(/\/:[^/]+/g, '/:');
 };
 
-const routeSubject = (route: ArchRoute): string =>
+/**
+ * @param route - Route to name
+ * @returns Violation subject of the route
+ */
+export const routeSubject = (route: ArchRoute): string =>
   `${route.httpMethod} ${route.path} (${route.controller.name}.${route.handler})`;
 
-const methodSubject = (method: ArchMethod): string => `${method.component.name}.${method.name}`;
+/**
+ * @param method - Method to name
+ * @returns Violation subject of the method
+ */
+export const methodSubject = (method: ArchMethod): string => `${method.component.name}.${method.name}`;
 
-const getSelectionDescription = (selection: unknown, fallback: string): string => {
+/**
+ * @param selection - Selection created by this module
+ * @param fallback - Text for a selection without a description
+ * @returns Human-readable description of the selection
+ */
+export const getSelectionDescription = (selection: unknown, fallback: string): string => {
   const tagged = selection as Partial<TaggedSelection>;
 
   return tagged[SELECTION_DESCRIPTION] ?? fallback;
