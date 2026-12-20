@@ -546,7 +546,7 @@ const loadConfigDefaults = async (
 
   try {
     const mod = await safeImportFile(configPath, timeoutMs);
-    const config = (mod.default ?? mod) as { sourceFolder?: unknown; rootFile?: unknown } | undefined;
+    const config = (mod['default'] ?? mod) as { sourceFolder?: unknown; rootFile?: unknown } | undefined;
 
     return {
       sourceFolder: typeof config?.sourceFolder === 'string' ? config.sourceFolder : undefined,
@@ -932,7 +932,7 @@ export const loadArchProjectData = async (options: ArchProjectOptions = {}): Pro
           continue;
         }
 
-        const exportedValue = outline.isDefaultExport ? (mod.default ?? mod[outline.name]) : mod[outline.name];
+        const exportedValue = outline.isDefaultExport ? (mod['default'] ?? mod[outline.name]) : mod[outline.name];
 
         if (typeof exportedValue === 'function') {
           if (!isValidComponent(exportedValue)) {
@@ -1132,7 +1132,7 @@ export const loadArchProjectData = async (options: ArchProjectOptions = {}): Pro
     const mod = moduleExportsByPath.get(filePath);
 
     if (mod) {
-      const candidate = exportedName === 'default' ? mod.default : mod[exportedName];
+      const candidate = exportedName === 'default' ? mod['default'] : mod[exportedName];
 
       if (typeof candidate === 'function') {
         const direct = componentByClass.get(candidate as Class);

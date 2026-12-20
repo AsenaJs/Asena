@@ -46,8 +46,8 @@ export const evaluateBaseline = (
   ruleDescription: string,
   violations: readonly ArchViolation[],
 ): readonly ArchViolation[] => {
-  const isCI = isTruthyEnv(process.env.CI);
-  const updateRequested = isTruthyEnv(process.env.ASENA_ARCH_UPDATE_BASELINE);
+  const isCI = isTruthyEnv(process.env['CI']);
+  const updateRequested = isTruthyEnv(process.env['ASENA_ARCH_UPDATE_BASELINE']);
   const relPath = path.posix.join(baselineDir.split(path.sep).join('/'), `${baselineId}.json`);
   const absPath = path.resolve(root, baselineDir, `${baselineId}.json`);
 

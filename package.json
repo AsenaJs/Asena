@@ -105,6 +105,10 @@
       "import": "./dist/lib/test/index.js",
       "types": "./dist/lib/test/index.d.ts"
     },
+    "./arch": {
+      "import": "./dist/lib/arch/index.js",
+      "types": "./dist/lib/arch/index.d.ts"
+    },
     "./devtools": {
       "import": "./dist/lib/devtools/index.js",
       "types": "./dist/lib/devtools/index.d.ts"

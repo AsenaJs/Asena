@@ -225,129 +225,209 @@ export interface BaseSelection<T, Self> {
 
 /** Positive assertions available on a {@link ComponentSelection}. */
 export interface ComponentShould {
+  /** Asserts each component depends on at least one component in `target`. */
   dependOn(target: ComponentSelection, options?: DependOnOptions): ArchRule;
+  /** Asserts each component only depends on project components in `target` (packages excluded). */
   onlyDependOn(target: ComponentSelection): ArchRule;
+  /** Asserts no component outside `allowed` depends on any selected component. */
   onlyBeDependedOnBy(allowed: ComponentSelection): ArchRule;
+  /** Asserts at least one other project component depends on each selected component. */
   beDependedOn(): ArchRule;
+  /** Asserts each component's file imports a package matching `glob`. */
   importPackage(glob: string): ArchRule;
+  /** Asserts the selected components contain no dependency cycles. */
   beFreeOfCycles(): ArchRule;
+  /** Asserts every `@Inject` dependency resolves to a component, `@Implements` key, or core service. */
   resolveInjections(): ArchRule;
+  /** Asserts each selected component is exported from its declaring module. */
   beExported(): ArchRule;
+  /** Asserts every injected field is referenced in the class or its subclasses. */
   useEveryInjection(): ArchRule;
+  /** Asserts each component's name matches `pattern`. */
   haveNameMatching(pattern: string | RegExp): ArchRule;
+  /** Asserts each component resides in a file matching `glob`. */
   resideIn(glob: string): ArchRule;
+  /** Asserts each component has the given IoC lifecycle `scope`. */
   haveScope(scope: 'singleton' | 'prototype'): ArchRule;
+  /** Asserts each component extends `Base`. */
   extend(Base: Class): ArchRule;
+  /** Asserts each component declares `@Implements(key)`. */
   implement(key: string): ArchRule;
+  /** Asserts each component has at most `max` outgoing dependencies. */
   haveAtMostDependencies(max: number): ArchRule;
+  /** Asserts each component satisfies a custom predicate. */
   satisfy(description: string, predicate: (component: ArchComponent) => boolean): ArchRule;
 }
 
 /** Negative assertions available on a {@link ComponentSelection}. */
 export interface ComponentShouldNot {
+  /** Asserts no selected component depends on any component in `target`. */
   dependOn(target: ComponentSelection, options?: DependOnOptions): ArchRule;
+  /** Asserts no other project component depends on any selected component. */
   beDependedOn(): ArchRule;
+  /** Asserts no selected component's file imports a package matching `glob`. */
   importPackage(glob: string): ArchRule;
+  /** Asserts no selected component is exported from its declaring module. */
   beExported(): ArchRule;
+  /** Asserts no selected component's name matches `pattern`. */
   haveNameMatching(pattern: string | RegExp): ArchRule;
+  /** Asserts no selected component resides in a file matching `glob`. */
   resideIn(glob: string): ArchRule;
+  /** Asserts no selected component uses the given IoC lifecycle `scope`. */
   haveScope(scope: 'singleton' | 'prototype'): ArchRule;
+  /** Asserts no selected component extends `Base`. */
   extend(Base: Class): ArchRule;
+  /** Asserts no selected component declares `@Implements(key)`. */
   implement(key: string): ArchRule;
+  /** Asserts no selected component satisfies a custom predicate. */
   satisfy(description: string, predicate: (component: ArchComponent) => boolean): ArchRule;
 }
 
 /** Immutable lazy selection of {@link ArchComponent} items. */
 export interface ComponentSelection extends BaseSelection<ArchComponent, ComponentSelection> {
+  /** Filters components whose declaring file matches `glob`. */
   inFolder(glob: string): ComponentSelection;
+  /** Filters components whose registered name matches `pattern`. */
   named(pattern: string | RegExp): ComponentSelection;
+  /** Filters components carrying `tag`; throws if `tag` is unknown. */
   tagged(tag: string): ComponentSelection;
+  /** Filters components extending `Base`. */
   extending(Base: Class): ComponentSelection;
+  /** Filters components declaring `@Implements(key)`. */
   implementing(key: string): ComponentSelection;
+  /** Filters components carrying metadata for `key`. */
   withMetadata(key: symbol | string): ComponentSelection;
+  /** Begins a positive rule assertion on this selection. */
   should(): ComponentShould;
+  /** Begins a negated rule assertion on this selection. */
   shouldNot(): ComponentShouldNot;
 }
 
 /** Positive assertions available on a {@link RouteSelection}. */
 export interface RouteShould {
+  /** Asserts each route includes the given middleware class or registered name. */
   haveMiddleware(middleware: Class | string): ArchRule;
+  /** Asserts each route's effective guard mark has `access === 'protected'`. */
   beProtected(): ArchRule;
+  /** Asserts each route carries any explicit access guard mark (`@Protected`, `@Roles`, or `@Public`). */
   declareAccess(): ArchRule;
+  /** Asserts each route validates its request body via a validator or request contract. */
   validateBody(): ArchRule;
+  /** Asserts no two selected routes collide on HTTP verb and normalized parameter path. */
   beUnique(): ArchRule;
+  /** Asserts each route's path matches `pattern`. */
   havePathMatching(pattern: string | RegExp): ArchRule;
+  /** Asserts each route satisfies a custom predicate. */
   satisfy(description: string, predicate: (route: ArchRoute) => boolean): ArchRule;
 }
 
 /** Negative assertions available on a {@link RouteSelection}. */
 export interface RouteShouldNot {
+  /** Asserts no selected route includes the given middleware class or registered name. */
   haveMiddleware(middleware: Class | string): ArchRule;
+  /** Asserts no selected route has effective guard mark `protected`. */
   beProtected(): ArchRule;
+  /** Asserts no selected route carries an explicit access guard mark. */
   declareAccess(): ArchRule;
+  /** Asserts no selected route validates a request body. */
   validateBody(): ArchRule;
+  /** Asserts no selected route's path matches `pattern`. */
   havePathMatching(pattern: string | RegExp): ArchRule;
+  /** Asserts no selected route satisfies a custom predicate. */
   satisfy(description: string, predicate: (route: ArchRoute) => boolean): ArchRule;
 }
 
 /** Immutable lazy selection of {@link ArchRoute} items. */
 export interface RouteSelection extends BaseSelection<ArchRoute, RouteSelection> {
+  /** Filters routes matching any of the given HTTP verbs (case-insensitive). */
   method(...verbs: string[]): RouteSelection;
+  /** Filters routes whose full path matches `glob`. */
   path(glob: string): RouteSelection;
+  /** Filters routes declared on controllers in `components`. */
   of(components: ComponentSelection): RouteSelection;
+  /** Begins a positive rule assertion on this selection. */
   should(): RouteShould;
+  /** Begins a negated rule assertion on this selection. */
   shouldNot(): RouteShouldNot;
 }
 
 /** Positive assertions available on a {@link FileSelection}. */
 export interface FileShould {
+  /** Asserts each file depends on at least one file in `files` (via import or injection). */
   dependOn(files: FileSelection): ArchRule;
+  /** Asserts each file only depends on project files in `files`. */
   onlyDependOn(files: FileSelection): ArchRule;
+  /** Asserts each file imports a package matching `glob`. */
   importPackage(glob: string): ArchRule;
+  /** Asserts the selected files contain no dependency cycles. */
   beFreeOfCycles(): ArchRule;
+  /** Asserts each file references the token sequence `name` outside comments and strings. */
   reference(name: string): ArchRule;
+  /** Asserts each file constructs at least one project component with `new`. */
   constructComponents(): ArchRule;
+  /** Asserts each file has at most `max` lines. */
   haveAtMostLines(max: number): ArchRule;
+  /** Asserts each file satisfies a custom predicate. */
   satisfy(description: string, predicate: (file: ArchFile) => boolean): ArchRule;
 }
 
 /** Negative assertions available on a {@link FileSelection}. */
 export interface FileShouldNot {
+  /** Asserts no selected file depends on any file in `files` (via import or injection). */
   dependOn(files: FileSelection): ArchRule;
+  /** Asserts no selected file imports a package matching `glob`. */
   importPackage(glob: string): ArchRule;
+  /** Asserts no selected file references the token sequence `name` outside comments and strings. */
   reference(name: string): ArchRule;
+  /** Asserts no selected file constructs any project component with `new`. */
   constructComponents(): ArchRule;
+  /** Asserts no selected file satisfies a custom predicate. */
   satisfy(description: string, predicate: (file: ArchFile) => boolean): ArchRule;
 }
 
 /** Immutable lazy selection of {@link ArchFile} items. */
 export interface FileSelection extends BaseSelection<ArchFile, FileSelection> {
+  /** Filters files matching folder `glob`. */
   inFolder(glob: string): FileSelection;
+  /** Filters files whose filename (or path when `pattern` contains `/`) matches `pattern`. */
   named(pattern: string | RegExp): FileSelection;
+  /** Begins a positive rule assertion on this selection. */
   should(): FileShould;
+  /** Begins a negated rule assertion on this selection. */
   shouldNot(): FileShouldNot;
 }
 
 /** Positive assertions available on a {@link MethodSelection}. */
 export interface MethodShould {
+  /** Asserts each method is declared on a component in `components`. */
   beDeclaredIn(components: ComponentSelection): ArchRule;
+  /** Asserts each method's name matches `pattern`. */
   haveNameMatching(pattern: string | RegExp): ArchRule;
+  /** Asserts each method satisfies a custom predicate. */
   satisfy(description: string, predicate: (method: ArchMethod) => boolean): ArchRule;
 }
 
 /** Negative assertions available on a {@link MethodSelection}. */
 export interface MethodShouldNot {
+  /** Asserts no selected method is declared on a component in `components`. */
   beDeclaredIn(components: ComponentSelection): ArchRule;
+  /** Asserts no selected method's name matches `pattern`. */
   haveNameMatching(pattern: string | RegExp): ArchRule;
+  /** Asserts no selected method satisfies a custom predicate. */
   satisfy(description: string, predicate: (method: ArchMethod) => boolean): ArchRule;
 }
 
 /** Immutable lazy selection of {@link ArchMethod} items. */
 export interface MethodSelection extends BaseSelection<ArchMethod, MethodSelection> {
+  /** Filters methods belonging to components in `components`. */
   of(components: ComponentSelection): MethodSelection;
+  /** Filters methods whose name matches `pattern`. */
   named(pattern: string | RegExp): MethodSelection;
+  /** Filters methods carrying metadata for `key` (in a record or `Map` keyed by method name along the prototype chain). */
   withMetadata(key: symbol | string): MethodSelection;
+  /** Begins a positive rule assertion on this selection. */
   should(): MethodShould;
+  /** Begins a negated rule assertion on this selection. */
   shouldNot(): MethodShouldNot;
 }
 
@@ -451,29 +531,54 @@ export interface ArchProjectJSON {
 
 /** Root architecture model loaded by {@link loadArchProject}. */
 export interface ArchProject {
+  /** Selects all discovered components. */
   components(): ComponentSelection;
+  /** Selects components tagged `'controller'`. */
   controllers(): ComponentSelection;
+  /** Selects components tagged `'service'`. */
   services(): ComponentSelection;
+  /** Selects components tagged `'repository'`. */
   repositories(): ComponentSelection;
+  /** Selects components tagged `'middleware'`. */
   middlewares(): ComponentSelection;
+  /** Selects components tagged `'validator'`. */
   validators(): ComponentSelection;
+  /** Selects components tagged `'websocket'`. */
   websockets(): ComponentSelection;
+  /** Selects components tagged `'schedule'`. */
   schedules(): ComponentSelection;
+  /** Selects components tagged `'event'`. */
   eventServices(): ComponentSelection;
+  /** Selects components tagged `'message-controller'`. */
   messageControllers(): ComponentSelection;
+  /** Selects components tagged `'frontend-controller'`. */
   frontendControllers(): ComponentSelection;
+  /** Selects components tagged `'exception-handler'`. */
   exceptionHandlers(): ComponentSelection;
+  /** Selects components tagged `'config'`. */
   configs(): ComponentSelection;
+  /** Selects components tagged `'entrypoint'`. */
   entrypoints(): ComponentSelection;
+  /** Selects all discovered HTTP routes. */
   routes(): RouteSelection;
+  /** Selects all scanned source files (and the configured entry file, if present). */
   files(): FileSelection;
+  /** Selects all prototype methods on discovered components. */
   methods(): MethodSelection;
+  /** Evaluates every rule and throws a single {@link ArchRuleError} aggregating all failures. */
   verify(rules: readonly ArchRule[]): void;
+  /** Creates a rule enforcing directed access between named layers. */
   layered<L extends string>(options: LayeredOptions<L>): ArchRule;
+  /** Creates a rule enforcing onion architecture ring boundaries. */
   onion(options: OnionOptions): ArchRule;
+  /** Creates a rule enforcing directed edges declared in a Mermaid flowchart. */
   adhereToDiagram(mermaidText: string, layers: Record<string, LayerSelection>): ArchRule;
+  /** Discovers folder-based modules matching `glob` and exposes module rules and metrics. */
   modules(glob: string, options?: ArchModulesOptions): ArchModules;
+  /** Exports the component dependency graph as a Mermaid flowchart. */
   toMermaid(): string;
+  /** Exports the component dependency graph as a Graphviz DOT digraph. */
   toDot(): string;
+  /** Exports the component and route model as a deterministic JSON-serializable object. */
   toJSON(): ArchProjectJSON;
 }
