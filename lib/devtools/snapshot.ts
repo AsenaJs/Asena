@@ -1,17 +1,18 @@
 import * as path from 'node:path';
-import type { Container, ContainerService, Dependencies, DependencyClasses, Strategies } from '../ioc';
-import { ComponentConstants, ComponentType } from '../ioc';
+import type { Container } from '../ioc/Container';
+import type { ContainerService, Dependencies, DependencyClasses, Strategies } from '../ioc/types';
+import { ComponentConstants } from '../ioc/constants';
+import { ComponentType } from '../ioc/types/decorators/ComponentType';
 import { Scope } from '../ioc/component/Scope';
 import { resolveDependencyName } from '../ioc/helper/iocHelper';
 import { collectValueFields } from '../ioc/helper/valueResolver';
 import {
   getChainedTypedMetadata,
   getChainedTypedMetadataList,
-  getComponentType,
   getOwnTypedMetadata,
   getPrototypeChainOf,
   getTypedMetadata,
-} from '../utils';
+} from '../utils/typedMetadata';
 import { ASENA_CONTEXT_CONTRACT, resolveContextContract } from '../adapter/RequestContract';
 import type { Route } from '../adapter';
 import type { PageRoute } from '../server/web/decorators/Page';
@@ -133,13 +134,23 @@ export const describeDependencies = (Class: Class): DevtoolsDependency[] => {
   );
 };
 
+const resolveComponentType = (Class: Class): DevtoolsComponentType => {
+  for (const type of Object.values(ComponentType)) {
+    if (getOwnTypedMetadata<boolean>(type, Class) === true) {
+      return type;
+    }
+  }
+
+  return ComponentType.COMPONENT;
+};
+
 /** @internal */
 export const describeComponent = ({ name, Class }: ComponentDescriptor): DevtoolsComponent => {
   const implemented = getTypedMetadata<string>(ComponentConstants.InterfaceKey, Class);
 
   return {
     name,
-    type: (getComponentType(Class) ?? ComponentType.COMPONENT) as DevtoolsComponentType,
+    type: resolveComponentType(Class),
     scope: getTypedMetadata<Scope>(ComponentConstants.ScopeKey, Class) === Scope.SINGLETON ? 'singleton' : 'prototype',
     interfaces: implemented && implemented !== name ? [implemented] : [],
     className: Class.name,
