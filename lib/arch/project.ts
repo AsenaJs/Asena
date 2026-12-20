@@ -1,5 +1,9 @@
+import './baseline';
+import { createDiagramRule, createLayeredRule, createOnionRule } from './architectures';
+import { exportProjectToDot, exportProjectToJSON, exportProjectToMermaid } from './export';
 import type { ArchProjectData } from './internal';
 import { registerProjectFactory } from './loader';
+import { createModules } from './modules';
 import { verifyRules } from './rule';
 import {
   createComponentSelection,
@@ -9,9 +13,11 @@ import {
 } from './selections';
 import type { ArchProject, ComponentSelection } from './types';
 
-const notImplemented = (feature: string): never => {
-  throw new Error(`${feature} is not implemented yet`);
-};
+/**
+ * Internal weak map identifying each project's configured entry file path for presets.
+ * @internal
+ */
+export const ENTRY_FILE_PREDICATE = new WeakMap<ArchProject, (filePath: string) => boolean>();
 
 /**
  * Creates an {@link ArchProject} instance backed by loaded project data.
@@ -23,7 +29,7 @@ export const createArchProject = (data: ArchProjectData): ArchProject => {
   const taggedSelection = (tag: string, label: string): ComponentSelection =>
     createComponentSelection(data, label, () => data.components.filter((c) => c.tags.has(tag)));
 
-  return {
+  const project: ArchProject = {
     components: () => createComponentSelection(data, 'components', () => data.components),
     controllers: () => taggedSelection('controller', 'controllers'),
     services: () => taggedSelection('service', 'services'),
@@ -42,14 +48,18 @@ export const createArchProject = (data: ArchProjectData): ArchProject => {
     files: () => createFileSelection(data, 'files', () => data.files),
     methods: () => createMethodSelection(data, 'methods', () => data.methods),
     verify: (rules) => verifyRules(rules),
-    layered: () => notImplemented('project.layered'),
-    onion: () => notImplemented('project.onion'),
-    adhereToDiagram: () => notImplemented('project.adhereToDiagram'),
-    modules: () => notImplemented('project.modules'),
-    toMermaid: () => notImplemented('project.toMermaid'),
-    toDot: () => notImplemented('project.toDot'),
-    toJSON: () => notImplemented('project.toJSON'),
+    layered: (options) => createLayeredRule(data, options),
+    onion: (options) => createOnionRule(data, options),
+    adhereToDiagram: (mermaidText, layers) => createDiagramRule(data, mermaidText, layers),
+    modules: (glob, options) => createModules(data, glob, options),
+    toMermaid: () => exportProjectToMermaid(data),
+    toDot: () => exportProjectToDot(data),
+    toJSON: () => exportProjectToJSON(data),
   };
+
+  ENTRY_FILE_PREDICATE.set(project, (filePath) => data.entryFilePath !== null && filePath === data.entryFilePath);
+
+  return project;
 };
 
 registerProjectFactory(createArchProject);

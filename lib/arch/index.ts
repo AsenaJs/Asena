@@ -1,6 +1,7 @@
 import './project';
 
 export { loadArchProject } from './loader';
+export { presets } from './presets';
 export { ArchLoadError, ArchRuleError, type ArchLoadIssue } from './errors';
 export type {
   ArchComponent,

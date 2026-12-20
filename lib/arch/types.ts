@@ -359,7 +359,7 @@ export interface LayeredOptions<L extends string = string> {
   /** Mapping of layer names to their component or file selections. */
   layers: Record<L, LayerSelection>;
   /** Allowed outgoing target layers for each layer. Access within a layer is always permitted. */
-  access: Partial<Record<L, readonly L[]>>;
+  access: Partial<Record<NoInfer<L>, readonly NoInfer<L>[]>>;
   /** When `true`, every project component (or file) must belong to one of the defined layers. */
   exhaustive?: boolean;
 }
