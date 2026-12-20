@@ -63,7 +63,13 @@ const matchesFolderGlob = (filePath: string, glob: string): boolean => {
   return false;
 };
 
-const matchesPathGlob = (routePath: string, glob: string): boolean => {
+const withoutTrailingSlash = (value: string): string =>
+  value.length > 1 && value.endsWith('/') ? value.slice(0, -1) : value;
+
+const matchesPathGlob = (fullPath: string, fullGlob: string): boolean => {
+  const routePath = withoutTrailingSlash(fullPath);
+  const glob = withoutTrailingSlash(fullGlob);
+
   if (matchesGlob(routePath, glob)) {
     return true;
   }
@@ -562,9 +568,16 @@ export const createComponentSelection = (
                 }
               }
             } else {
-              const pathToTarget = findShortestPathToAny(comp, targets, getNeighbors, (c) => c.name);
+              for (const reachable of targets) {
+                const pathToTarget = findShortestPathToAny(
+                  comp,
+                  new Set([reachable]),
+                  (node) => (node !== comp && targets.has(node) ? [] : getNeighbors(node)),
+                  (c) => c.name,
+                );
 
-              if (pathToTarget && pathToTarget.length >= 2) {
+                if (!pathToTarget) continue;
+
                 const firstHop = pathToTarget[1];
                 const finalTarget = pathToTarget[pathToTarget.length - 1];
                 const firstDep = comp.dependencies.find((d) => viaSet.has(d.kind) && d.targets.includes(firstHop));

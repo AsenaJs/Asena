@@ -21,7 +21,10 @@ import {
 export interface ParsedSourceFile {
   isJsx: boolean;
   lines: number;
-  /** For `.tsx`/`.jsx` these are the tokens of the transpiled code, so their positions do not match the source. */
+  /**
+   * For `.tsx`/`.jsx` these are the tokens of the transpiled code: their positions do not match the
+   * source, and imports the file never uses as a value are gone.
+   */
   tokens: readonly Token[];
   imports: readonly SourceImport[];
   classes: readonly SourceClassOutline[];
@@ -34,8 +37,9 @@ const tokenizeJsx = (source: string, loader: 'tsx' | 'jsx'): Token[] =>
     new Bun.Transpiler({
       loader,
       deadCodeElimination: false,
+      trimUnusedImports: true,
       define: { 'process.env.NODE_ENV': 'process.env.NODE_ENV' },
-      tsconfig: JSON.stringify({ compilerOptions: { verbatimModuleSyntax: true, experimentalDecorators: true } }),
+      tsconfig: JSON.stringify({ compilerOptions: { experimentalDecorators: true } }),
     }).transformSync(source),
   );
 

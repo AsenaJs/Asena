@@ -797,61 +797,127 @@ export const extractClassOutlines = (source: string, filePath = 'file.ts'): Sour
   return extractClassOutlinesFromTokens(tokenize(source));
 };
 
-/**
- * Finds 1-based line numbers where a token sequence (e.g. `'process.env'` or `'console'`)
- * appears in tokenized source, ignoring comments and string literals.
- *
- * @param tokens - File tokens
- * @param sequenceText - Reference expression to match
- * @returns Matching 1-based line numbers
- */
-export const findTokenSequenceLines = (tokens: readonly Token[], sequenceText: string): number[] => {
-  const needle = tokenize(sequenceText);
+const GLOBAL_OBJECTS = new Set(['globalThis', 'global', 'window', 'self']);
 
-  if (needle.length === 0) {
-    return [];
+const DECLARATION_KEYWORDS = new Set(['function', 'class', 'interface', 'type']);
+
+const isPunctuator = (token: Token | undefined, ...values: string[]): boolean =>
+  token?.kind === 'punctuator' && values.includes(token.value);
+
+const readMemberAccess = (tokens: readonly Token[], index: number): { name: string; next: number } | null => {
+  if (isPunctuator(tokens[index], '.', '?.') && tokens[index + 1]?.kind === 'identifier') {
+    return { name: tokens[index + 1].value, next: index + 2 };
   }
 
+  const open = isPunctuator(tokens[index], '?.') ? index + 1 : index;
+
+  if (isPunctuator(tokens[open], '[') && tokens[open + 1]?.kind === 'string' && isPunctuator(tokens[open + 2], ']')) {
+    return { name: tokens[open + 1].value, next: open + 3 };
+  }
+
+  return null;
+};
+
+const isDestructuredFrom = (tokens: readonly Token[], expressionStart: number, name: string): boolean => {
+  if (!isPunctuator(tokens[expressionStart - 1], '=') || !isPunctuator(tokens[expressionStart - 2], '}')) {
+    return false;
+  }
+
+  let depth = 1;
+
+  for (let i = expressionStart - 3; i >= 0 && depth > 0; i -= 1) {
+    if (isPunctuator(tokens[i], '}')) {
+      depth += 1;
+    } else if (isPunctuator(tokens[i], '{')) {
+      depth -= 1;
+    } else if (depth === 1 && tokens[i].value === name && isPunctuator(tokens[i - 1], '{', ',')) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+const findLiteralSequenceLines = (tokens: readonly Token[], needle: readonly Token[]): number[] =>
+  tokens
+    .filter(
+      (_, i) =>
+        !isPunctuator(tokens[i - 1], '.', '?.') &&
+        needle.every((tok, j) => tokens[i + j]?.kind === tok.kind && tokens[i + j].value === tok.value),
+    )
+    .map((tok) => tok.line);
+
+/**
+ * Finds 1-based line numbers where a dotted name (e.g. `'process.env'` or `'console'`) is referenced
+ * in tokenized source, ignoring comments and string literals. `process?.env`, `process['env']`,
+ * `globalThis.process.env` and `const { env } = process` all count as `process.env`. Any other
+ * expression (e.g. `'new Date'`) is matched token by token.
+ *
+ * @param tokens - File tokens
+ * @param name - Dotted name or expression to match
+ * @returns Matching 1-based line numbers
+ */
+export const findTokenSequenceLines = (tokens: readonly Token[], name: string): number[] => {
+  const needle = tokenize(name);
+  const isDottedName =
+    needle.length % 2 === 1 &&
+    needle.every((tok, index) => (index % 2 === 0 ? tok.kind === 'identifier' : isPunctuator(tok, '.')));
+
+  if (!isDottedName) {
+    return needle.length === 0 ? [] : findLiteralSequenceLines(tokens, needle);
+  }
+
+  const [head, ...members] = needle.filter((tok) => tok.kind === 'identifier').map((tok) => tok.value);
   const lines: number[] = [];
 
-  for (let i = 0; i <= tokens.length - needle.length; i += 1) {
-    const prev = i > 0 ? tokens[i - 1] : undefined;
-
-    if (prev?.kind === 'punctuator' && (prev.value === '.' || prev.value === '?.')) {
+  for (let i = 0; i < tokens.length; i += 1) {
+    if (tokens[i].kind !== 'identifier' || tokens[i].value !== head) {
       continue;
     }
 
-    if (
-      needle.length === 1 &&
-      needle[0].kind === 'identifier' &&
-      prev?.kind === 'identifier' &&
-      (prev.value === 'function' || prev.value === 'class' || prev.value === 'interface' || prev.value === 'type')
-    ) {
-      continue;
+    const prev = tokens[i - 1];
+    let start = i;
+
+    if (isPunctuator(prev, '.', '?.')) {
+      if (!GLOBAL_OBJECTS.has(tokens[i - 2]?.value) || isPunctuator(tokens[i - 3], '.', '?.')) {
+        continue;
+      }
+
+      start = i - 2;
     }
 
-    let matched = true;
+    let cursor = i + 1;
+    let matched = 0;
 
-    for (let j = 0; j < needle.length; j += 1) {
-      if (tokens[i + j].kind !== needle[j].kind || tokens[i + j].value !== needle[j].value) {
-        matched = false;
+    while (matched < members.length) {
+      const access = readMemberAccess(tokens, cursor);
+
+      if (access?.name !== members[matched]) {
         break;
       }
+
+      cursor = access.next;
+      matched += 1;
     }
 
-    if (!matched) {
+    if (matched < members.length) {
+      if (
+        matched === members.length - 1 &&
+        !isPunctuator(tokens[cursor], '.', '?.', '[', '(') &&
+        isDestructuredFrom(tokens, start, members[matched])
+      ) {
+        lines.push(tokens[i].line);
+      }
+
       continue;
     }
 
-    if (needle.length === 1 && needle[0].kind === 'identifier') {
-      const next = tokens[i + 1];
+    if (members.length === 0) {
+      if (prev?.kind === 'identifier' && DECLARATION_KEYWORDS.has(prev.value)) {
+        continue;
+      }
 
-      if (
-        next?.kind === 'punctuator' &&
-        next.value === ':' &&
-        prev?.kind === 'punctuator' &&
-        (prev.value === '{' || prev.value === ',' || prev.value === '(')
-      ) {
+      if (isPunctuator(tokens[i + 1], ':') && isPunctuator(prev, '{', ',', '(')) {
         continue;
       }
     }
@@ -884,19 +950,22 @@ export const findNewExpressions = (tokens: readonly Token[]): SourceNewExpressio
       continue;
     }
 
-    const target = tokens[i + 1];
+    const wrapped = isPunctuator(tokens[i + 1], '(');
+    const targetIndex = wrapped ? i + 2 : i + 1;
+    const target = tokens[targetIndex];
 
-    if (target.kind !== 'identifier') {
+    if (target?.kind !== 'identifier') {
       continue;
     }
 
-    if (
-      i + 3 < tokens.length &&
-      tokens[i + 2].kind === 'punctuator' &&
-      tokens[i + 2].value === '.' &&
-      tokens[i + 3].kind === 'identifier'
-    ) {
-      results.push({ qualifier: target.value, name: tokens[i + 3].value, line: tok.line });
+    const qualified = isPunctuator(tokens[targetIndex + 1], '.') && tokens[targetIndex + 2]?.kind === 'identifier';
+
+    if (wrapped && !isPunctuator(tokens[targetIndex + (qualified ? 3 : 1)], ')')) {
+      continue;
+    }
+
+    if (qualified) {
+      results.push({ qualifier: target.value, name: tokens[targetIndex + 2].value, line: tok.line });
     } else {
       results.push({ qualifier: null, name: target.value, line: tok.line });
     }

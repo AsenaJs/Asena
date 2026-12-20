@@ -377,7 +377,7 @@ export const tokenize = (source: string): Token[] => {
           continue;
         }
 
-        if (isLineTerminator(curCode)) {
+        if (curCode === 10 || curCode === 13) {
           break;
         }
 

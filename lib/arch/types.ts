@@ -67,7 +67,7 @@ export interface ArchDependency {
   targetName: string;
   /** Resolved project components matching `targetName`; empty when unresolved, multiple for strategies. */
   targets: readonly ArchComponent[];
-  /** 1-based source line of the dependency declaration, or `null` when unavailable. */
+  /** 1-based line of the dependency in `from.file`, or `null` when unavailable or inherited from another file. */
   line: number | null;
 }
 
@@ -121,7 +121,7 @@ export interface ArchRoute {
   hasBodySchema: boolean;
   /** Effective auth guard mark (`@Protected`, `@Public`, `@Roles`), or `undefined` when unmarked. */
   guard: GuardMark | undefined;
-  /** 1-based source line of the handler method, or `null` when unavailable. */
+  /** 1-based line of the handler in `controller.file`, or `null` when unavailable or inherited from another file. */
   line: number | null;
 }
 
@@ -159,7 +159,7 @@ export interface ArchMethod {
   component: ArchComponent;
   /** Method name. */
   name: string;
-  /** 1-based declaration line, or `null` when unavailable. */
+  /** 1-based line in `component.file`, or `null` when unavailable or inherited from another file. */
   line: number | null;
   /** Reads method-level metadata stored in a record or `Map` keyed by method name along the prototype chain. */
   metadata<T>(key: symbol | string): T | undefined;
@@ -235,7 +235,10 @@ export interface ComponentShould {
   beDependedOn(): ArchRule;
   /** Asserts each component's file imports a package matching `glob`. */
   importPackage(glob: string): ArchRule;
-  /** Asserts the selected components contain no dependency cycles. */
+  /**
+   * Asserts the selected components contain no dependency cycles. Components that reach each other
+   * form one group, and only the shortest cycle of each group is reported.
+   */
   beFreeOfCycles(): ArchRule;
   /** Asserts every `@Inject` dependency resolves to a component, `@Implements` key, or core service. */
   resolveInjections(): ArchRule;
@@ -362,7 +365,10 @@ export interface FileShould {
   onlyDependOn(files: FileSelection): ArchRule;
   /** Asserts each file imports a package matching `glob`. */
   importPackage(glob: string): ArchRule;
-  /** Asserts the selected files contain no dependency cycles. */
+  /**
+   * Asserts the selected files contain no dependency cycles. Files that reach each other form one
+   * group, and only the shortest cycle of each group is reported.
+   */
   beFreeOfCycles(): ArchRule;
   /** Asserts each file references the token sequence `name` outside comments and strings. */
   reference(name: string): ArchRule;

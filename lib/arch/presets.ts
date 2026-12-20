@@ -36,7 +36,7 @@ export const presets = {
   /**
    * Strict rule set: everything in {@link presets.recommended}, plus:
    * - `POST`, `PUT`, and `PATCH` routes validate their request body
-   * - `process.env` is only referenced in `@Config` files and the entry file
+   * - `process.env` and `Bun.env` are only referenced in `@Config` files and the entry file
    * - no `console` usage in project files
    * - no file import cycles
    * - every injected field is used
@@ -56,11 +56,13 @@ export const presets = {
     return [
       ...presets.recommended(app),
       app.routes().method('POST', 'PUT', 'PATCH').should().validateBody().allowEmpty(),
-      nonConfigNonEntryFiles
-        .shouldNot()
-        .reference('process.env')
-        .because('environment variables should be read in @Config components or the entry file')
-        .allowEmpty(),
+      ...['process.env', 'Bun.env'].map((env) =>
+        nonConfigNonEntryFiles
+          .shouldNot()
+          .reference(env)
+          .because('environment variables should be read in @Config components or the entry file')
+          .allowEmpty(),
+      ),
       app.files().shouldNot().reference('console').because('use the injected logger instead of console').allowEmpty(),
       app.files().should().beFreeOfCycles().allowEmpty(),
       app.components().should().useEveryInjection().allowEmpty(),

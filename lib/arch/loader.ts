@@ -987,6 +987,24 @@ export const loadArchProjectData = async (options: ArchProjectOptions = {}): Pro
     }
   }
 
+  const entryByName = new Map<string, DiscoveredClassEntry>();
+
+  for (const entry of discoveredByClass.values()) {
+    const name = componentName(entry.Class);
+    const claimed = entryByName.get(name);
+
+    if (claimed) {
+      issues.push({
+        file: entry.file,
+        line: entry.outline?.line ?? null,
+        message: `component name '${name}' is already used by ${claimed.Class.name} in ${claimed.file ?? 'a listed class'}; Asena refuses to start with duplicate names. Rename one, or load separate applications separately with sourceFolder or exclude`,
+      });
+      continue;
+    }
+
+    entryByName.set(name, entry);
+  }
+
   if (discoveredByClass.size === 0) {
     issues.push({
       file: null,
@@ -1207,29 +1225,22 @@ export const loadArchProjectData = async (options: ArchProjectOptions = {}): Pro
     }
   }
 
-  const findMemberLine = (cls: Class, memberName: string): number | null => {
-    const chain = getPrototypeChainOf(cls);
+  const findMemberLine = (component: ArchComponent, memberName: string): number | null => {
+    const chain = getPrototypeChainOf(component.Class);
 
     for (let i = chain.length - 1; i >= 0; i -= 1) {
       const link = chain[i] as Class;
-      const comp = componentByClass.get(link);
-
-      if (comp) {
-        const outline = componentRecordByComponent.get(comp)?.outline;
+      const declaringFile = componentByClass.get(link)?.file;
+      const candidates = declaringFile ? [fileRecordByPath.get(declaringFile)] : [...fileRecordByPath.values()];
+      const declarations = candidates.flatMap((record) => {
+        const outline = record?.parsed.classes.find((c) => c.name === link.name);
         const member = outline?.members.find((m) => m.name === memberName);
 
-        if (member) {
-          return member.line;
-        }
-      } else {
-        for (const record of fileRecordByPath.values()) {
-          const outline = record.parsed.classes.find((c) => c.name === link.name);
-          const member = outline?.members.find((m) => m.name === memberName);
+        return record && member ? [{ file: record.file.path, line: member.line }] : [];
+      });
 
-          if (member) {
-            return member.line;
-          }
-        }
+      if (declarations.length > 0) {
+        return declarations.find(({ file }) => file === component.file)?.line ?? null;
       }
     }
 
@@ -1271,7 +1282,7 @@ export const loadArchProjectData = async (options: ArchProjectOptions = {}): Pro
         contract: raw.contract,
         hasBodySchema: raw.hasBodySchema,
         guard: effectiveGuardMark(collected, raw.method),
-        line: findMemberLine(controller.Class, raw.method),
+        line: findMemberLine(controller, raw.method),
       };
     })
     .filter((route): route is ArchRoute => route !== null)
@@ -1315,7 +1326,7 @@ export const loadArchProjectData = async (options: ArchProjectOptions = {}): Pro
           field: raw.field,
           targetName: raw.target,
           targets,
-          line: raw.field ? findMemberLine(component.Class, raw.field) : component.line,
+          line: raw.field ? findMemberLine(component, raw.field) : component.line,
         });
       } else if (raw.kind === 'strategy') {
         const targets = resolveStrategyTargets(raw.target);
@@ -1330,7 +1341,7 @@ export const loadArchProjectData = async (options: ArchProjectOptions = {}): Pro
           field: raw.field,
           targetName: raw.target,
           targets,
-          line: raw.field ? findMemberLine(component.Class, raw.field) : component.line,
+          line: raw.field ? findMemberLine(component, raw.field) : component.line,
         });
       } else {
         seenMiddlewareTargets.add(raw.target);
@@ -1373,8 +1384,29 @@ export const loadArchProjectData = async (options: ArchProjectOptions = {}): Pro
       });
     }
 
-    if (fileRecord && outline && !fileRecord.parsed.isJsx && outline.startTokenIndex >= 0) {
+    const isJsx = fileRecord?.parsed.isJsx ?? false;
+
+    if (fileRecord && outline && (isJsx || outline.startTokenIndex >= 0)) {
+      const { tokens } = fileRecord.parsed;
+      const rangeStart = isJsx ? 0 : outline.startTokenIndex;
+      const rangeEnd = isJsx ? tokens.length - 1 : outline.endTokenIndex;
       const importTargetsAdded = new Set<ArchComponent>();
+
+      const addImport = (target: ArchComponent | null, line: number | null): void => {
+        if (!target || target === component || diTargets.has(target) || importTargetsAdded.has(target)) {
+          return;
+        }
+
+        importTargetsAdded.add(target);
+        mutableDependencies.push({
+          kind: 'import',
+          from: component,
+          field: null,
+          targetName: target.name,
+          targets: [target],
+          line: isJsx ? null : line,
+        });
+      };
 
       for (const imp of fileRecord.sourceImports) {
         if (imp.typeOnly || imp.kind === 'export') {
@@ -1387,60 +1419,44 @@ export const loadArchProjectData = async (options: ArchProjectOptions = {}): Pro
           continue;
         }
 
+        if (imp.bindings.length === 0 && (imp.kind === 'dynamic' || imp.kind === 'require')) {
+          if (!isJsx && (imp.line < tokens[rangeStart].line || imp.line > tokens[rangeEnd].lineEnd)) {
+            continue;
+          }
+
+          const named = new Set(
+            tokens
+              .slice(rangeStart, rangeEnd + 1)
+              .filter((tok) => tok.kind === 'identifier')
+              .map((tok) => resolveExportedComponent(targetFile, tok.value))
+              .filter((target) => target !== null),
+          );
+          const reached =
+            named.size > 0
+              ? [...named]
+              : (fileRecordByPath.get(targetFile)?.file.components ?? []).filter((target) => target.exported);
+
+          for (const target of reached) {
+            addImport(target, imp.line);
+          }
+
+          continue;
+        }
+
         for (const binding of imp.bindings) {
           if (binding.typeOnly) {
             continue;
           }
 
           if (binding.imported === '*') {
-            const memberUsages = findNamespaceMemberUsages(
-              fileRecord.parsed.tokens,
-              outline.startTokenIndex,
-              outline.endTokenIndex,
-              binding.local,
-            );
-
-            for (const usage of memberUsages) {
-              const target = resolveExportedComponent(targetFile, usage.member);
-
-              if (!target || target === component || diTargets.has(target) || importTargetsAdded.has(target)) {
-                continue;
-              }
-
-              importTargetsAdded.add(target);
-              mutableDependencies.push({
-                kind: 'import',
-                from: component,
-                field: null,
-                targetName: target.name,
-                targets: [target],
-                line: usage.line,
-              });
+            for (const usage of findNamespaceMemberUsages(tokens, rangeStart, rangeEnd, binding.local)) {
+              addImport(resolveExportedComponent(targetFile, usage.member), usage.line);
             }
           } else {
-            const target = resolveExportedComponent(targetFile, binding.imported);
-
-            if (!target || target === component || diTargets.has(target) || importTargetsAdded.has(target)) {
-              continue;
-            }
-
-            const usageLine = findIdentifierUsageLine(
-              fileRecord.parsed.tokens,
-              outline.startTokenIndex,
-              outline.endTokenIndex,
-              binding.local,
-            );
+            const usageLine = findIdentifierUsageLine(tokens, rangeStart, rangeEnd, binding.local);
 
             if (usageLine !== null) {
-              importTargetsAdded.add(target);
-              mutableDependencies.push({
-                kind: 'import',
-                from: component,
-                field: null,
-                targetName: target.name,
-                targets: [target],
-                line: usageLine,
-              });
+              addImport(resolveExportedComponent(targetFile, binding.imported), usageLine);
             }
           }
         }
@@ -1482,7 +1498,7 @@ export const loadArchProjectData = async (options: ArchProjectOptions = {}): Pro
           methods.push({
             component,
             name: propName,
-            line: findMemberLine(component.Class, propName),
+            line: findMemberLine(component, propName),
             metadata: <T>(key: symbol | string): T | undefined => readMethodMetadata<T>(component.Class, propName, key),
           });
         }
