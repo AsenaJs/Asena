@@ -150,6 +150,12 @@ export const getComponentsDeclaredIn = (sourceFiles: ReadonlySet<string>): Class
 };
 
 /**
+ * @description Returns a snapshot of every registered component class mapped to its recorded declaration file.
+ * @returns {ReadonlyMap<Class, string | null>} Copy of the component declaration map
+ */
+export const getRegisteredComponents = (): ReadonlyMap<Class, string | null> => new Map(getRegistry());
+
+/**
  * @description Clear the registry. The registry outlives any single application,
  * so tests that boot more than one app in the same process use this to keep
  * components from one run leaking into the next.

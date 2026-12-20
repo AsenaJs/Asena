@@ -41,20 +41,29 @@ import type {
   DevtoolsWebSocket,
 } from './protocol';
 
-interface ComponentEntry {
+/**
+ * Minimal component identity required to describe a component from its class metadata.
+ * @internal
+ */
+export interface ComponentDescriptor {
   name: string;
   Class: Class;
+}
+
+interface ComponentEntry extends ComponentDescriptor {
   entry: ContainerService;
 }
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
-const componentName = (Class: Class): string =>
+/** @internal */
+export const componentName = (Class: Class): string =>
   getTypedMetadata<string>(ComponentConstants.NameKey, Class) || Class.name;
 
 // Own-only, like PrepareMiddlewareService and PrepareValidatorService: an undecorated subclass
 // never resolves to its base's name.
-const middlewareName = (Class: Class): string =>
+/** @internal */
+export const middlewareName = (Class: Class): string =>
   getOwnTypedMetadata<string>(ComponentConstants.NameKey, Class) || Class.name;
 
 // The rule PrepareEventService, PrepareMicroserviceService and UlakMessages each implement.
@@ -106,7 +115,8 @@ const injectedTargets = (Class: Class): Record<string, string> => {
   return targets;
 };
 
-const describeDependencies = (Class: Class): DevtoolsDependency[] => {
+/** @internal */
+export const describeDependencies = (Class: Class): DevtoolsDependency[] => {
   const strategies = getChainedTypedMetadata<Strategies>(ComponentConstants.StrategyKey, Class);
   const soft = getChainedTypedMetadata<Dependencies>(ComponentConstants.SoftDependencyKey, Class);
 
@@ -123,7 +133,8 @@ const describeDependencies = (Class: Class): DevtoolsDependency[] => {
   );
 };
 
-const describeComponent = ({ name, Class }: ComponentEntry): DevtoolsComponent => {
+/** @internal */
+export const describeComponent = ({ name, Class }: ComponentDescriptor): DevtoolsComponent => {
   const implemented = getTypedMetadata<string>(ComponentConstants.InterfaceKey, Class);
 
   return {
@@ -145,7 +156,8 @@ const describeComponent = ({ name, Class }: ComponentEntry): DevtoolsComponent =
   };
 };
 
-const describeRoutes = (controllers: ComponentEntry[]): DevtoolsRoute[] => {
+/** @internal */
+export const describeRoutes = (controllers: readonly ComponentDescriptor[]): DevtoolsRoute[] => {
   const routes: DevtoolsRoute[] = [];
 
   for (const { name, Class } of controllers) {
@@ -185,7 +197,8 @@ const describeRoutes = (controllers: ComponentEntry[]): DevtoolsRoute[] => {
 };
 
 // The path rule of PrepareFrontendControllerService, which calls each @Page method; this calls none.
-const describePages = (frontendControllers: ComponentEntry[]): DevtoolsPage[] => {
+/** @internal */
+export const describePages = (frontendControllers: readonly ComponentDescriptor[]): DevtoolsPage[] => {
   const pages: DevtoolsPage[] = [];
 
   for (const { name, Class } of frontendControllers) {
@@ -200,7 +213,8 @@ const describePages = (frontendControllers: ComponentEntry[]): DevtoolsPage[] =>
   return pages.sort((a, b) => byText(a.path, b.path) || byText(a.method, b.method));
 };
 
-const describeWebSockets = (websockets: ComponentEntry[]): DevtoolsWebSocket[] =>
+/** @internal */
+export const describeWebSockets = (websockets: readonly ComponentDescriptor[]): DevtoolsWebSocket[] =>
   websockets
     .map(({ name, Class }) => ({
       namespace: getOwnTypedMetadata<string>(ComponentConstants.PathKey, Class) || '',
@@ -208,13 +222,15 @@ const describeWebSockets = (websockets: ComponentEntry[]): DevtoolsWebSocket[] =
     }))
     .sort((a, b) => byText(a.namespace, b.namespace));
 
-const describeSchedules = (schedules: ComponentEntry[]): DevtoolsSchedule[] =>
+/** @internal */
+export const describeSchedules = (schedules: readonly ComponentDescriptor[]): DevtoolsSchedule[] =>
   schedules
     .map(({ name, Class }) => ({ name, cron: getTypedMetadata<string>(ComponentConstants.CronKey, Class) || '' }))
     .filter((schedule) => schedule.cron !== '')
     .sort((a, b) => byText(a.name, b.name));
 
-const describeEvents = (services: ComponentEntry[]): DevtoolsEventHandler[] => {
+/** @internal */
+export const describeEvents = (services: readonly ComponentDescriptor[]): DevtoolsEventHandler[] => {
   const events: DevtoolsEventHandler[] = [];
 
   for (const { name, Class } of services) {
@@ -234,7 +250,8 @@ const describeEvents = (services: ComponentEntry[]): DevtoolsEventHandler[] => {
   return events.sort((a, b) => byText(a.component, b.component) || byText(a.method, b.method));
 };
 
-const describeMessageHandlers = (controllers: ComponentEntry[]): DevtoolsMessageHandler[] => {
+/** @internal */
+export const describeMessageHandlers = (controllers: readonly ComponentDescriptor[]): DevtoolsMessageHandler[] => {
   const handlers: DevtoolsMessageHandler[] = [];
 
   for (const { name, Class } of controllers) {
@@ -285,7 +302,8 @@ const describeCaughtType = (type: ExceptionType): DevtoolsCaughtType => {
   };
 };
 
-const describeExceptionHandlers = (handlers: ComponentEntry[]): DevtoolsExceptionHandler[] =>
+/** @internal */
+export const describeExceptionHandlers = (handlers: readonly ComponentDescriptor[]): DevtoolsExceptionHandler[] =>
   handlers.map(({ name, Class }) => {
     const catches = getChainedTypedMetadata<Record<string, CatchHandlerMetadata>>(
       ComponentConstants.ExceptionHandlersKey,
@@ -325,9 +343,10 @@ const describeGlobalMiddleware = (entry: GlobalMiddlewareEntry): DevtoolsGlobalM
 };
 
 // A transient config is read off its prototype, so nothing is constructed.
-const describeConfig = (
-  configs: ComponentEntry[],
-  globalMiddlewares: readonly GlobalMiddlewareEntry[],
+/** @internal */
+export const describeConfig = (
+  configs: readonly (ComponentDescriptor & { entry?: ContainerService })[],
+  globalMiddlewares: readonly GlobalMiddlewareEntry[] = [],
 ): DevtoolsConfig => {
   const [config] = configs;
 
@@ -335,7 +354,7 @@ const describeConfig = (
     return { hasOnError: false, hasOnNotFound: false, globalMiddlewares: [] };
   }
 
-  const target: Partial<AsenaConfig> = config.entry.instance ?? config.Class.prototype;
+  const target: Partial<AsenaConfig> = config.entry?.instance ?? config.Class.prototype;
 
   return {
     component: config.name,
