@@ -27,7 +27,7 @@ class DogfoodMarkerService {}
 
 describe('modules API and metrics', () => {
   test('verifies publicApi, allowed dependencies, metrics, independence, and mermaid on modular fixture', async () => {
-    const app = await loadArchProject({ root: MODULAR_FIXTURE });
+    const app = await loadArchProject({ root: MODULAR_FIXTURE, sourceFolder: 'src', rootFile: 'src/index.ts' });
     const modules = app.modules('src/modules/*', {
       publicApi: ['index.ts'],
       allow: { orders: ['billing'] },

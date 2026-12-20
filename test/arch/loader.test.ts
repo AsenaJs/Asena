@@ -29,6 +29,8 @@ describe('loadArchProject model and traps', () => {
   test('resolves all trap patterns: string/tuple/late/inherited/strategy/@Implements, barrels, wrapper repository, non-exported, two-in-one import blame', async () => {
     const project = await loadArchProject({
       root: TRAPS_FIXTURE,
+      sourceFolder: 'src',
+      rootFile: 'src/index.ts',
       include: [ExternalPackageService],
       tags: {
         'db-layer': { path: 'src/db/**' },
@@ -163,6 +165,36 @@ describe('loadArchProject model and traps', () => {
         .map((c) => c.name),
     ).toEqual(['ExternalPackageService']);
     expect(project.files().toArray()).toEqual([]);
+  });
+
+  test('reads sourceFolder and rootFile from asena-config.ts when omitted', async () => {
+    const dir = makeTempProject('asena-config');
+
+    fs.mkdirSync(path.join(dir, 'app'), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, 'asena-config.ts'),
+      `export default { sourceFolder: 'app', rootFile: 'app/main.ts' };\n`,
+    );
+    fs.writeFileSync(path.join(dir, 'app', 'main.ts'), `export const boot = () => 'ok';\n`);
+    fs.writeFileSync(
+      path.join(dir, 'app', 'ConfiguredService.ts'),
+      `import { Service } from '${REPO_ROOT}/lib/server/decorators';\n@Service()\nexport class ConfiguredService {}\n`,
+    );
+
+    const project = await loadArchProject({ root: dir });
+
+    expect(
+      project
+        .components()
+        .toArray()
+        .map((c) => c.name),
+    ).toEqual(['ConfiguredService']);
+    expect(
+      project
+        .files()
+        .toArray()
+        .map((f) => f.path),
+    ).toContain('app/main.ts');
   });
 });
 

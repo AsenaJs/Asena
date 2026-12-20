@@ -20,8 +20,8 @@ let cleanApp: ArchProject;
 let badApp: ArchProject;
 
 beforeAll(async () => {
-  cleanApp = await loadArchProject({ root: CLEAN_FIXTURE });
-  badApp = await loadArchProject({ root: VIOLATING_FIXTURE });
+  cleanApp = await loadArchProject({ root: CLEAN_FIXTURE, sourceFolder: 'src', rootFile: 'src/index.ts' });
+  badApp = await loadArchProject({ root: VIOLATING_FIXTURE, sourceFolder: 'src', rootFile: 'src/index.ts' });
 });
 
 afterAll(() => {
