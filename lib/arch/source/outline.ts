@@ -805,7 +805,7 @@ export const extractClassOutlines = (source: string, filePath = 'file.ts'): Sour
  * @param sequenceText - Reference expression to match
  * @returns Matching 1-based line numbers
  */
-export const findTokenSequenceLines = (tokens: Token[], sequenceText: string): number[] => {
+export const findTokenSequenceLines = (tokens: readonly Token[], sequenceText: string): number[] => {
   const needle = tokenize(sequenceText);
 
   if (needle.length === 0) {
@@ -868,7 +868,7 @@ export const findTokenSequenceLines = (tokens: Token[], sequenceText: string): n
  * @param tokens - File tokens
  * @returns Matching constructor call descriptors with 1-based line numbers
  */
-export const findNewExpressions = (tokens: Token[]): SourceNewExpression[] => {
+export const findNewExpressions = (tokens: readonly Token[]): SourceNewExpression[] => {
   const results: SourceNewExpression[] = [];
 
   for (let i = 0; i < tokens.length - 1; i += 1) {
