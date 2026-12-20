@@ -184,21 +184,23 @@ export const findShortestCycles = <T>(
 };
 
 /**
- * Finds the shortest path from `start` to any target in `targets` using BFS.
+ * Finds the shortest path from `start` to every reachable target with a single BFS.
  *
  * @param start - Starting node
  * @param targets - Set of target nodes
  * @param getNeighbors - Outgoing neighbor lookup
  * @param getKey - Deterministic key for tie-breaking
- * @returns Shortest path `[start, ..., target]` or `null` when unreachable
+ * @returns One path `[start, ..., target]` per reachable target, nearest first
  */
-export const findShortestPathToAny = <T>(
+export const findShortestPaths = <T>(
   start: T,
   targets: ReadonlySet<T>,
   getNeighbors: (node: T) => readonly T[],
   getKey: (node: T) => string,
-): T[] | null => {
+): T[][] => {
   const visited = new Set<T>([start]);
+  const reached = new Set<T>();
+  const paths: T[][] = [];
   const parent = new Map<T, T>();
   const queue: T[] = [start];
 
@@ -207,7 +209,7 @@ export const findShortestPathToAny = <T>(
     const neighbors = [...getNeighbors(cur)].sort((a, b) => byText(getKey(a), getKey(b)));
 
     for (const next of neighbors) {
-      if (targets.has(next)) {
+      if (targets.has(next) && !reached.has(next)) {
         const path: T[] = [next];
         let trace: T | undefined = cur;
 
@@ -216,7 +218,8 @@ export const findShortestPathToAny = <T>(
           trace = parent.get(trace);
         }
 
-        return path;
+        reached.add(next);
+        paths.push(path);
       }
 
       if (!visited.has(next)) {
@@ -227,7 +230,7 @@ export const findShortestPathToAny = <T>(
     }
   }
 
-  return null;
+  return paths;
 };
 
 /**

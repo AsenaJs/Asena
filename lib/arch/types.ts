@@ -495,7 +495,7 @@ export interface ArchModulesOptions {
 
 /** Instability metrics for a single module. */
 export interface ArchModuleMetrics {
-  /** Module name derived from its folder. */
+  /** Folder name, or the folder path when several modules share that name. */
   name: string;
   /** Number of incoming module dependencies (Ca). */
   afferent: number;

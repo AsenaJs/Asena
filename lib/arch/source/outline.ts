@@ -92,7 +92,21 @@ const NON_TERMINATING_KEYWORDS = new Set([
   'return',
 ]);
 
-const skipBalanced = (tokens: Token[], openIndex: number, openChar: string, closeChar: string): number => {
+/**
+ * Finds the bracket that closes the one at `openIndex`.
+ *
+ * @param tokens - File tokens
+ * @param openIndex - Index of the opening bracket
+ * @param openChar - Opening bracket
+ * @param closeChar - Closing bracket
+ * @returns Index of the closing bracket, or of the last token when it is missing
+ */
+export const skipBalanced = (
+  tokens: readonly Token[],
+  openIndex: number,
+  openChar: string,
+  closeChar: string,
+): number => {
   let depth = 0;
 
   for (let i = openIndex; i < tokens.length; i += 1) {
@@ -146,6 +160,18 @@ const skipAngleBrackets = (tokens: Token[], openIndex: number): number => {
   }
 
   return openIndex;
+};
+
+const isPunctuator = (token: Token | undefined, ...values: string[]): boolean =>
+  token?.kind === 'punctuator' && values.includes(token.value);
+
+const startsObjectType = (tokens: readonly Token[], braceIndex: number): boolean => {
+  const prev = tokens[braceIndex - 1];
+
+  return (
+    isPunctuator(prev, ':', '|', '&', '=>', '?') ||
+    (prev.kind === 'identifier' && (prev.value === 'is' || prev.value === 'extends'))
+  );
 };
 
 const parseDecorator = (tokens: Token[], atIndex: number): { decorator: SourceDecorator; nextIndex: number } | null => {
@@ -354,8 +380,20 @@ const parseClassMembers = (tokens: Token[], bodyOpenIndex: number, bodyCloseInde
           } else if (cur.value === ']') {
             bracketDepth -= 1;
           } else if (parenDepth === 0 && bracketDepth === 0) {
+            if (cur.value === '<') {
+              i = skipAngleBrackets(tokens, i) + 1;
+              continue;
+            }
+
             if (cur.value === '{') {
+              const isType = startsObjectType(tokens, i);
+
               i = skipBalanced(tokens, i, '{', '}') + 1;
+
+              if (isType) {
+                continue;
+              }
+
               break;
             }
 
@@ -658,6 +696,8 @@ export const extractClassOutlinesFromTokens = (tokens: Token[]): SourceClassOutl
               parenDepth += 1;
             } else if (cur.value === ')') {
               if (parenDepth > 0) parenDepth -= 1;
+            } else if (cur.value === '<' && parenDepth === 0) {
+              i = skipAngleBrackets(tokens, i);
             } else if (cur.value === '{' && parenDepth === 0) {
               break;
             }
@@ -801,10 +841,14 @@ const GLOBAL_OBJECTS = new Set(['globalThis', 'global', 'window', 'self']);
 
 const DECLARATION_KEYWORDS = new Set(['function', 'class', 'interface', 'type']);
 
-const isPunctuator = (token: Token | undefined, ...values: string[]): boolean =>
-  token?.kind === 'punctuator' && values.includes(token.value);
-
-const readMemberAccess = (tokens: readonly Token[], index: number): { name: string; next: number } | null => {
+/**
+ * Reads `.name`, `?.name`, `['name']` or `?.['name']` at `index`.
+ *
+ * @param tokens - File tokens
+ * @param index - Index of the first token after the object
+ * @returns Member name and the index after the access, or `null` for anything else
+ */
+export const readMemberAccess = (tokens: readonly Token[], index: number): { name: string; next: number } | null => {
   if (isPunctuator(tokens[index], '.', '?.') && tokens[index + 1]?.kind === 'identifier') {
     return { name: tokens[index + 1].value, next: index + 2 };
   }
@@ -832,6 +876,43 @@ const isDestructuredFrom = (tokens: readonly Token[], expressionStart: number, n
       depth -= 1;
     } else if (depth === 1 && tokens[i].value === name && isPunctuator(tokens[i - 1], '{', ',')) {
       return true;
+    }
+  }
+
+  return false;
+};
+
+/**
+ * Tells whether a class body reads an instance field: as a member access or destructured from `this`.
+ * The declaration of the field itself does not count.
+ *
+ * @param tokens - File tokens
+ * @param outline - Class to search
+ * @param name - Field name
+ * @returns `true` when the field is used
+ */
+export const usesInstanceField = (tokens: readonly Token[], outline: SourceClassOutline, name: string): boolean => {
+  const declaration = outline.members.find((member) => member.name === name && member.kind === 'field');
+
+  for (let i = outline.bodyStartTokenIndex; i <= outline.bodyEndTokenIndex; i += 1) {
+    if (declaration && i >= declaration.startTokenIndex && i <= declaration.endTokenIndex) {
+      continue;
+    }
+
+    if (readMemberAccess(tokens, i)?.name === name) {
+      return true;
+    }
+
+    if (tokens[i].kind === 'identifier' && tokens[i].value === 'this') {
+      let start = i;
+
+      while (isPunctuator(tokens[start - 1], '(')) {
+        start -= 1;
+      }
+
+      if (isDestructuredFrom(tokens, start, name)) {
+        return true;
+      }
     }
   }
 
@@ -958,14 +1039,14 @@ export const findNewExpressions = (tokens: readonly Token[]): SourceNewExpressio
       continue;
     }
 
-    const qualified = isPunctuator(tokens[targetIndex + 1], '.') && tokens[targetIndex + 2]?.kind === 'identifier';
+    const member = readMemberAccess(tokens, targetIndex + 1);
 
-    if (wrapped && !isPunctuator(tokens[targetIndex + (qualified ? 3 : 1)], ')')) {
+    if (wrapped && !isPunctuator(tokens[member?.next ?? targetIndex + 1], ')')) {
       continue;
     }
 
-    if (qualified) {
-      results.push({ qualifier: target.value, name: tokens[targetIndex + 2].value, line: tok.line });
+    if (member) {
+      results.push({ qualifier: target.value, name: member.name, line: tok.line });
     } else {
       results.push({ qualifier: null, name: target.value, line: tok.line });
     }

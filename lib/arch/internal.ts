@@ -30,6 +30,8 @@ export interface ArchProjectData {
   routes: readonly ArchRoute[];
   files: readonly ArchFile[];
   fileRecordByPath: ReadonlyMap<string, InternalFileRecord>;
+  /** Loaded module namespaces; the entry file is missing because it is never imported. */
+  moduleExportsByPath: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
   methods: readonly ArchMethod[];
   knownTags: ReadonlySet<string>;
 }

@@ -1,3 +1,6 @@
+import * as path from 'node:path';
+import type { Class } from '../server/types';
+import { allocateMermaidIds } from './export';
 import { findShortestCycles, formatDependencyEdge } from './graph';
 import type { ArchProjectData, InternalFileRecord } from './internal';
 import { createRule } from './rule';
@@ -34,69 +37,10 @@ const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 const matchesGlob = (value: string, pattern: string): boolean => new Bun.Glob(pattern).match(value);
 
-const collectExportedComponentsFromFile = (
-  data: ArchProjectData,
-  filePath: string,
-  visited: Set<string> = new Set(),
-): Set<ArchComponent> => {
-  const out = new Set<ArchComponent>();
-
-  if (visited.has(filePath)) {
-    return out;
-  }
-
-  visited.add(filePath);
-
-  const record = data.fileRecordByPath.get(filePath);
-
-  if (!record) {
-    return out;
-  }
-
-  for (const comp of record.file.components) {
-    if (comp.exported) {
-      out.add(comp);
-    }
-  }
-
-  for (const imp of record.sourceImports) {
-    if (imp.kind !== 'export' || imp.typeOnly) {
-      continue;
-    }
-
-    const targetFile = record.resolvedImportTargets.get(imp);
-
-    if (!targetFile) {
-      continue;
-    }
-
-    if (imp.reExports === '*') {
-      for (const comp of collectExportedComponentsFromFile(data, targetFile, visited)) {
-        out.add(comp);
-      }
-    } else if (Array.isArray(imp.reExports)) {
-      const targetExported = collectExportedComponentsFromFile(data, targetFile, new Set(visited));
-
-      for (const entry of imp.reExports) {
-        if (entry.typeOnly) continue;
-
-        for (const comp of targetExported) {
-          const compRec = data.componentRecordByComponent.get(comp);
-
-          if (
-            comp.className === entry.imported ||
-            comp.name === entry.imported ||
-            (entry.imported === 'default' && compRec?.outline?.isDefaultExport)
-          ) {
-            out.add(comp);
-          }
-        }
-      }
-    }
-  }
-
-  return out;
-};
+const findExportedComponents = (data: ArchProjectData, filePath: string): ArchComponent[] =>
+  Object.values(data.moduleExportsByPath.get(filePath) ?? {})
+    .map((value) => data.componentByClass.get(value as Class))
+    .filter((comp) => comp !== undefined);
 
 const discoverModules = (
   data: ArchProjectData,
@@ -107,43 +51,36 @@ const discoverModules = (
   moduleByFile: Map<string, DiscoveredModule>;
   moduleByComponent: Map<ArchComponent, DiscoveredModule>;
 } => {
-  const normalizedGlob = glob.endsWith('/') ? glob.slice(0, -1) : glob;
-  const globParts = normalizedGlob.split('/');
-  const matcher = new Bun.Glob(normalizedGlob);
-  const byDir = new Map<string, DiscoveredModule>();
+  const matcher = new Bun.Glob(glob.endsWith('/') ? glob.slice(0, -1) : glob);
+  const filesByDir = new Map<string, ArchFile[]>();
 
   for (const file of data.files) {
     const fileParts = file.path.split('/');
+    const dir = fileParts
+      .slice(0, -1)
+      .map((_, index) => fileParts.slice(0, index + 1).join('/'))
+      .find((ancestor) => matcher.match(ancestor));
 
-    if (fileParts.length <= globParts.length) {
-      continue;
+    if (dir !== undefined) {
+      filesByDir.set(dir, [...(filesByDir.get(dir) ?? []), file]);
     }
+  }
 
-    const candidateDir = fileParts.slice(0, globParts.length).join('/');
+  const dirs = [...filesByDir.keys()];
+  const modules = [...filesByDir]
+    .map(([dir, files]): DiscoveredModule => {
+      const folder = path.posix.basename(dir);
+      const isShared = dirs.some((other) => other !== dir && path.posix.basename(other) === folder);
 
-    if (!matcher.match(candidateDir)) {
-      continue;
-    }
-
-    let mod = byDir.get(candidateDir);
-
-    if (!mod) {
-      const name = fileParts[globParts.length - 1];
-
-      mod = {
-        name,
-        dir: candidateDir,
-        files: [],
+      return {
+        name: isShared ? dir : folder,
+        dir,
+        files,
         publicFiles: new Set(),
         publicComponents: new Set(),
       };
-      byDir.set(candidateDir, mod);
-    }
-
-    mod.files.push(file);
-  }
-
-  const modules = [...byDir.values()].sort((a, b) => byText(a.name, b.name));
+    })
+    .sort((a, b) => byText(a.name, b.name));
   const moduleByFile = new Map<string, DiscoveredModule>();
   const moduleByComponent = new Map<ArchComponent, DiscoveredModule>();
 
@@ -160,7 +97,7 @@ const discoverModules = (
       if (publicApi.some((pattern) => matchesGlob(relInMod, pattern))) {
         mod.publicFiles.add(file.path);
 
-        for (const comp of collectExportedComponentsFromFile(data, file.path)) {
+        for (const comp of findExportedComponents(data, file.path)) {
           mod.publicComponents.add(comp);
         }
       }
@@ -246,7 +183,7 @@ const collectModuleEdges = (
 
 /**
  * Discovers folder-based modules matching `glob` and builds module-level rules,
- * instability metrics, and Mermaid export.
+ * instability metrics, and Mermaid export. A file belongs to its outermost matching folder.
  *
  * @param data - Loaded project data
  * @param glob - Directory glob relative to `root` (e.g. `'src/modules/*'`)
@@ -333,10 +270,10 @@ export const createModules = (data: ArchProjectData, glob: string, options: Arch
 
   const onlyUseAllowed = (): ArchRule =>
     buildModuleRule(`modules matching '${glob}' should only use allowed dependencies`, (ruleDesc) => {
-      const allowMap = options.allow ?? {};
+      const allowMap = new Map(Object.entries(options.allow ?? {}));
 
       return edges
-        .filter((edge) => !(allowMap[edge.from] ?? []).includes(edge.to))
+        .filter((edge) => !(allowMap.get(edge.from) ?? []).includes(edge.to))
         .map((edge) => ({
           rule: ruleDesc,
           subject: edge.from,
@@ -390,19 +327,16 @@ export const createModules = (data: ArchProjectData, glob: string, options: Arch
   const toMermaid = (): string => {
     const lines: string[] = ['flowchart LR'];
 
-    for (const name of moduleNames) {
-      const id = name.replace(/[^A-Za-z0-9_]/g, '_');
+    const idByName = allocateMermaidIds(moduleNames);
 
+    for (const [name, id] of idByName) {
       lines.push(`  ${id}["${name}"]`);
     }
 
     const uniqueEdges = new Set<string>();
 
     for (const edge of edges) {
-      const fromId = edge.from.replace(/[^A-Za-z0-9_]/g, '_');
-      const toId = edge.to.replace(/[^A-Za-z0-9_]/g, '_');
-
-      uniqueEdges.add(`  ${fromId} --> ${toId}`);
+      uniqueEdges.add(`  ${idByName.get(edge.from)} --> ${idByName.get(edge.to)}`);
     }
 
     for (const line of [...uniqueEdges].sort(byText)) {

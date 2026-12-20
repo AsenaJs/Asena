@@ -1,4 +1,4 @@
-import { tokenize, type Token } from './tokenizer';
+import { countLines, tokenize, type Token } from './tokenizer';
 
 /** A single binding created by an import statement. */
 export interface SourceImportBinding {
@@ -358,7 +358,7 @@ export const extractImportsFromTokens = (tokens: Token[]): SourceImport[] => {
             tokens[j + 3].value === '(' &&
             tokens[j + 4]?.kind === 'string' &&
             tokens[j + 5]?.kind === 'punctuator' &&
-            tokens[j + 5].value === ')'
+            (tokens[j + 5].value === ')' || tokens[j + 5].value === ',')
           ) {
             imports.push({
               specifier: tokens[j + 4].value,
@@ -503,7 +503,7 @@ export const extractImportsFromTokens = (tokens: Token[]): SourceImport[] => {
       tokens[i + 1].value === '(' &&
       tokens[i + 2]?.kind === 'string' &&
       tokens[i + 3]?.kind === 'punctuator' &&
-      tokens[i + 3].value === ')'
+      (tokens[i + 3].value === ')' || tokens[i + 3].value === ',')
     ) {
       imports.push({
         specifier: tokens[i + 2].value,
@@ -523,33 +523,13 @@ export const extractImportsFromTokens = (tokens: Token[]): SourceImport[] => {
   return imports;
 };
 
-const findSpecifierLine = (
-  lines: string[],
-  specifier: string,
-  startLineIndex: number,
-  requireCall: boolean,
-): number | null => {
-  const quoted = [`'${specifier}'`, `"${specifier}"`, `\`${specifier}\``];
+const findSpecifierEnd = (source: string, specifier: string, from: number, requireCall: boolean): number | null => {
+  const quoted = `(['"\`])${specifier.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\1`;
+  const pattern = new RegExp(requireCall ? `require[\\w.]*\\s*\\(\\s*${quoted}` : quoted, 'g');
 
-  const matchesLine = (lineText: string): boolean => {
-    if (!quoted.some((q) => lineText.includes(q))) {
-      return false;
-    }
+  pattern.lastIndex = from;
 
-    if (requireCall && !lineText.includes('require')) {
-      return false;
-    }
-
-    return true;
-  };
-
-  for (let idx = startLineIndex; idx < lines.length; idx += 1) {
-    if (matchesLine(lines[idx])) {
-      return idx + 1;
-    }
-  }
-
-  return null;
+  return pattern.exec(source) ? pattern.lastIndex : null;
 };
 
 const extractImportsFromJsx = (source: string, loader: 'tsx' | 'jsx'): SourceImport[] => {
@@ -559,19 +539,21 @@ const extractImportsFromJsx = (source: string, loader: 'tsx' | 'jsx'): SourceImp
   });
 
   const scanned = transpiler.scanImports(source);
-  const lines = source.split(/\r\n|\n|\r/);
   const result: SourceImport[] = [];
   let cursor = 0;
 
   for (const entry of scanned) {
     const isRequire = entry.kind === 'require-call' || entry.kind === 'require-resolve';
-    const line = findSpecifierLine(lines, entry.path, cursor, isRequire);
+    const next = findSpecifierEnd(source, entry.path, cursor, isRequire);
+    const end = next ?? findSpecifierEnd(source, entry.path, 0, isRequire);
 
-    if (line === null) {
+    if (end === null) {
       continue;
     }
 
-    cursor = line;
+    cursor = next ?? cursor;
+
+    const line = countLines(source.slice(0, end));
 
     const kind: SourceImport['kind'] = entry.kind === 'dynamic-import' ? 'dynamic' : isRequire ? 'require' : 'import';
 
@@ -585,27 +567,20 @@ const extractImportsFromJsx = (source: string, loader: 'tsx' | 'jsx'): SourceImp
     });
   }
 
-  const typeImportPattern = /^\s*(?:import|export)\s+type\b[^'"`]*(['"`])([^'"`]+)\1/;
+  const typeImportPattern =
+    /(^|;)\s*(import|export)\s+type\s*(?:\*(?:\s*as\s+[\w$]+)?|\{[^}]*\}|\s[\w$]+(?:\s*,\s*\{[^}]*\})?)\s*from\s*(['"])([^'"\n]+)\3/gm;
 
-  for (let idx = 0; idx < lines.length; idx += 1) {
-    const match = typeImportPattern.exec(lines[idx]);
+  for (const match of source.matchAll(typeImportPattern)) {
+    const [statement, , keyword, , specifier] = match;
 
-    if (match) {
-      const lineNumber = idx + 1;
-      const specifier = match[2];
-      const alreadyRecorded = result.some((item) => item.line === lineNumber && item.specifier === specifier);
-
-      if (!alreadyRecorded) {
-        result.push({
-          specifier,
-          typeOnly: true,
-          dynamic: false,
-          line: lineNumber,
-          kind: lines[idx].trimStart().startsWith('export') ? 'export' : 'import',
-          bindings: [],
-        });
-      }
-    }
+    result.push({
+      specifier,
+      typeOnly: true,
+      dynamic: false,
+      line: countLines(source.slice(0, match.index + statement.indexOf(keyword) + 1)),
+      kind: keyword === 'export' ? 'export' : 'import',
+      bindings: [],
+    });
   }
 
   return result.sort((a, b) => a.line - b.line);

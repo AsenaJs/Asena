@@ -9,6 +9,32 @@ const sanitizeMermaidId = (name: string): string => {
   return /^[A-Za-z_]/.test(cleaned) ? cleaned : `n_${cleaned}`;
 };
 
+/**
+ * Gives every name its own Mermaid node id, also when two names differ only in punctuation.
+ *
+ * @param names - Node names
+ * @returns Node id of each name
+ */
+export const allocateMermaidIds = (names: readonly string[]): Map<string, string> => {
+  const idByName = new Map<string, string>();
+  const usedIds = new Set<string>();
+
+  for (const name of names) {
+    let id = sanitizeMermaidId(name);
+    let suffix = 2;
+
+    while (usedIds.has(id)) {
+      id = `${sanitizeMermaidId(name)}_${suffix}`;
+      suffix += 1;
+    }
+
+    usedIds.add(id);
+    idByName.set(name, id);
+  }
+
+  return idByName;
+};
+
 const escapeMermaidLabel = (text: string): string => text.replace(/"/g, '&quot;');
 
 const escapeDotString = (text: string): string => text.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
@@ -21,21 +47,10 @@ const escapeDotString = (text: string): string => text.replace(/\\/g, '\\\\').re
  */
 export const exportProjectToMermaid = (data: ArchProjectData): string => {
   const lines: string[] = ['flowchart LR'];
-  const idByName = new Map<string, string>();
-  const usedIds = new Set<string>();
+  const idByName = allocateMermaidIds(data.components.map((comp) => comp.name));
 
   for (const comp of data.components) {
-    let id = sanitizeMermaidId(comp.name);
-    let suffix = 2;
-
-    while (usedIds.has(id)) {
-      id = `${sanitizeMermaidId(comp.name)}_${suffix}`;
-      suffix += 1;
-    }
-
-    usedIds.add(id);
-    idByName.set(comp.name, id);
-    lines.push(`  ${id}["${escapeMermaidLabel(comp.name)} (${comp.kind})"]`);
+    lines.push(`  ${idByName.get(comp.name)}["${escapeMermaidLabel(comp.name)} (${comp.kind})"]`);
   }
 
   const edgeLines = new Set<string>();
@@ -73,7 +88,9 @@ export const exportProjectToDot = (data: ArchProjectData): string => {
   const lines: string[] = ['digraph architecture {'];
 
   for (const comp of data.components) {
-    lines.push(`  "${escapeDotString(comp.name)}" [label="${escapeDotString(`${comp.name}\\n(${comp.kind})`)}"];`);
+    const name = escapeDotString(comp.name);
+
+    lines.push(`  "${name}" [label="${name}\\n(${escapeDotString(comp.kind)})"];`);
   }
 
   const edgeLines = new Set<string>();

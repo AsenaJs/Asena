@@ -11,6 +11,9 @@ import {
   extractClassOutlinesFromTokens,
   findNewExpressions,
   findTokenSequenceLines,
+  readMemberAccess,
+  skipBalanced,
+  usesInstanceField,
   type SourceClassOutline,
   type SourceDecorator,
   type SourceMember,
@@ -42,6 +45,46 @@ const tokenizeJsx = (source: string, loader: 'tsx' | 'jsx'): Token[] =>
       tsconfig: JSON.stringify({ compilerOptions: { experimentalDecorators: true } }),
     }).transformSync(source),
   );
+
+const DECORATE_HELPER = '__legacyDecorateClassTS';
+
+const findDecorateCallEnd = (tokens: readonly Token[], start: number, className: string): number | null => {
+  const callee = tokens[start]?.value === className && tokens[start + 1]?.value === '=' ? start + 2 : start;
+
+  if (!tokens[callee]?.value.startsWith(DECORATE_HELPER)) {
+    return null;
+  }
+
+  return skipBalanced(tokens, callee + 1, '(', ')');
+};
+
+const withTranspiledRanges = (classes: readonly SourceClassOutline[], tokens: Token[]): SourceClassOutline[] => {
+  const transpiled = extractClassOutlinesFromTokens(tokens);
+
+  return classes.map((outline) => {
+    const match = transpiled.find(({ name }) => name === outline.name);
+
+    if (!match) {
+      return outline;
+    }
+
+    let { endTokenIndex } = match;
+    let next = endTokenIndex + 1;
+
+    while (next < tokens.length) {
+      const callEnd = tokens[next].value === ';' ? next : findDecorateCallEnd(tokens, next, outline.name);
+
+      if (callEnd === null) {
+        break;
+      }
+
+      endTokenIndex = callEnd;
+      next = callEnd + 1;
+    }
+
+    return { ...outline, startTokenIndex: match.startTokenIndex, endTokenIndex };
+  });
+};
 
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -124,7 +167,7 @@ export const parseSourceFile = (source: string, filePath = 'file.ts'): ParsedSou
               bindings: transpiledImports.filter((t) => t.specifier === imp.specifier).flatMap((t) => t.bindings),
             },
       ),
-      classes: extractClassOutlines(source, filePath),
+      classes: withTranspiledRanges(extractClassOutlines(source, filePath), tokens),
       jsxSource: source,
     };
   }
@@ -150,6 +193,8 @@ export {
   extractClassOutlinesFromTokens,
   findTokenSequenceLines,
   findNewExpressions,
+  readMemberAccess,
+  usesInstanceField,
 };
 
 export type {

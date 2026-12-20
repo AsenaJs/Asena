@@ -84,7 +84,8 @@ const isHexDigit = (code: number): boolean =>
 
 const isAsciiLetter = (code: number): boolean => (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
 
-const isIdentifierStart = (code: number): boolean => isAsciiLetter(code) || code === 95 || code === 36 || code >= 128;
+const isIdentifierStart = (code: number): boolean =>
+  isAsciiLetter(code) || code === 95 || code === 36 || (code >= 128 && !isWhitespace(code) && !isLineTerminator(code));
 
 const isIdentifierPart = (code: number): boolean => isIdentifierStart(code) || isDigit(code);
 

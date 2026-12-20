@@ -16,7 +16,7 @@ import type { Class } from '../server/types';
 import { getOwnTypedMetadata, getPrototypeChainOf, getTypedMetadata } from '../utils/typedMetadata';
 import { ArchLoadError, type ArchLoadIssue } from './errors';
 import type { ArchProjectData, InternalComponentRecord, InternalFileRecord } from './internal';
-import { parseSourceFile, type SourceClassOutline, type SourceImport, type Token } from './source';
+import { parseSourceFile, readMemberAccess, type SourceClassOutline, type SourceImport, type Token } from './source';
 import type {
   ArchComponent,
   ArchComponentKind,
@@ -185,17 +185,42 @@ const matchesStringOrRegExp = (value: string, pattern: string | RegExp): boolean
   return matchesGlob(value, pattern);
 };
 
-const safeImportFile = async (absPath: string, timeoutMs: number): Promise<Record<string, unknown>> => {
-  const exitDescriptor = Object.getOwnPropertyDescriptor(process, 'exit');
-  const processRecord = process as unknown as Record<string, unknown>;
-  const savedExit = processRecord['exit'];
-  let timer: ReturnType<typeof setTimeout> | undefined;
+let guardedImports = 0;
+let originalExit: PropertyDescriptor | undefined;
 
-  processRecord['exit'] = (code?: number | string | null): never => {
+const guardProcessExit = (): void => {
+  guardedImports += 1;
+
+  if (guardedImports > 1) {
+    return;
+  }
+
+  originalExit = Object.getOwnPropertyDescriptor(process, 'exit');
+  (process as unknown as Record<string, unknown>)['exit'] = (code?: number | string | null): never => {
     const numeric = typeof code === 'number' ? code : code ? Number(code) : 0;
 
     throw new ProcessExitDuringImportError(Number.isNaN(numeric) ? 1 : numeric);
   };
+};
+
+const releaseProcessExit = (): void => {
+  guardedImports -= 1;
+
+  if (guardedImports > 0) {
+    return;
+  }
+
+  if (originalExit) {
+    Object.defineProperty(process, 'exit', originalExit);
+  } else {
+    Reflect.deleteProperty(process, 'exit');
+  }
+};
+
+const safeImportFile = async (absPath: string, timeoutMs: number): Promise<Record<string, unknown>> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  guardProcessExit();
 
   try {
     const importPromise = import(absPath) as Promise<Record<string, unknown>>;
@@ -216,12 +241,28 @@ const safeImportFile = async (absPath: string, timeoutMs: number): Promise<Recor
       clearTimeout(timer);
     }
 
-    if (exitDescriptor) {
-      Object.defineProperty(process, 'exit', exitDescriptor);
-    } else {
-      processRecord['exit'] = savedExit;
-    }
+    releaseProcessExit();
   }
+};
+
+const findEntryImports = (record: InternalFileRecord, entryPath: string): SourceImport[] => {
+  const candidates = record.sourceImports.filter(
+    (imp) => !imp.typeOnly && !imp.dynamic && record.resolvedImportTargets.get(imp) === entryPath,
+  );
+
+  if (candidates.length === 0) {
+    return [];
+  }
+
+  const evaluated = new Bun.Transpiler({
+    loader: path.extname(record.absPath).slice(1) as 'ts' | 'tsx' | 'js' | 'jsx',
+    trimUnusedImports: true,
+  })
+    .scanImports(fs.readFileSync(record.absPath, 'utf-8'))
+    .filter((imp) => imp.kind !== 'dynamic-import')
+    .map((imp) => imp.path);
+
+  return candidates.filter((imp) => evaluated.includes(imp.specifier));
 };
 
 const simpleDecoratorName = (name: string): string => {
@@ -393,8 +434,10 @@ const findNamespaceMemberUsages = (
       continue;
     }
 
-    if (tokens[i + 1].kind === 'punctuator' && tokens[i + 1].value === '.' && tokens[i + 2].kind === 'identifier') {
-      usages.push({ member: tokens[i + 2].value, line: tok.line });
+    const access = readMemberAccess(tokens, i + 1);
+
+    if (access) {
+      usages.push({ member: access.name, line: tok.line });
     }
   }
 
@@ -632,7 +675,7 @@ export const loadArchProjectData = async (options: ArchProjectOptions = {}): Pro
 
     let absEntry: string | null = null;
 
-    if (rootFile) {
+    if (rootFile !== undefined) {
       absEntry = path.resolve(root, rootFile);
 
       if (!fs.existsSync(absEntry) || !fs.statSync(absEntry).isFile()) {
@@ -740,6 +783,21 @@ export const loadArchProjectData = async (options: ArchProjectOptions = {}): Pro
           });
           absToRel.set(path.normalize(absPath), relPath);
           importedAbsPaths.add(path.normalize(absPath));
+        }
+
+        if (entryFilePath !== null) {
+          const entryPath = entryFilePath;
+          const entryImports = [...fileRecordByPath.values()].flatMap((record) =>
+            findEntryImports(record, entryPath).map((imp) => ({
+              file: record.file.path,
+              line: imp.line,
+              message: `imports the entry file '${entryPath}', so loading it would start the application. Move the imported value to its own module`,
+            })),
+          );
+
+          if (entryImports.length > 0) {
+            throw new ArchLoadError([...issues, ...entryImports]);
+          }
         }
 
         for (const { absPath, relPath } of discovered) {
@@ -1136,81 +1194,8 @@ export const loadArchProjectData = async (options: ArchProjectOptions = {}): Pro
     (record.file as { components: readonly ArchComponent[] }).components = list;
   }
 
-  const resolveExportedComponent = (
-    filePath: string,
-    exportedName: string,
-    visited: Set<string> = new Set(),
-  ): ArchComponent | null => {
-    const visitKey = `${filePath}#${exportedName}`;
-
-    if (visited.has(visitKey)) {
-      return null;
-    }
-
-    visited.add(visitKey);
-
-    const mod = moduleExportsByPath.get(filePath);
-
-    if (mod) {
-      const candidate = exportedName === 'default' ? mod['default'] : mod[exportedName];
-
-      if (typeof candidate === 'function') {
-        const direct = componentByClass.get(candidate as Class);
-
-        if (direct) {
-          return direct;
-        }
-      }
-    }
-
-    const record = fileRecordByPath.get(filePath);
-
-    if (!record) {
-      return null;
-    }
-
-    for (const comp of record.file.components) {
-      const compRec = componentRecordByComponent.get(comp);
-
-      if (!comp.exported) continue;
-
-      if (exportedName === 'default' && compRec?.outline?.isDefaultExport) {
-        return comp;
-      }
-
-      if (comp.className === exportedName || comp.name === exportedName) {
-        return comp;
-      }
-    }
-
-    for (const imp of record.sourceImports) {
-      if (imp.kind !== 'export' || imp.typeOnly) continue;
-
-      const targetFile = record.resolvedImportTargets.get(imp);
-
-      if (!targetFile) continue;
-
-      if (imp.reExports === '*') {
-        const found = resolveExportedComponent(targetFile, exportedName, visited);
-
-        if (found) {
-          return found;
-        }
-      } else if (Array.isArray(imp.reExports)) {
-        for (const reExport of imp.reExports) {
-          if (!reExport.typeOnly && reExport.exported === exportedName) {
-            const found = resolveExportedComponent(targetFile, reExport.imported, visited);
-
-            if (found) {
-              return found;
-            }
-          }
-        }
-      }
-    }
-
-    return null;
-  };
+  const resolveExportedComponent = (filePath: string, exportedName: string): ArchComponent | null =>
+    componentByClass.get(moduleExportsByPath.get(filePath)?.[exportedName] as Class) ?? null;
 
   const controllerDescriptors: ComponentDescriptor[] = mutableComponents
     .filter(({ component }) => component.kind === 'controller')
@@ -1388,8 +1373,9 @@ export const loadArchProjectData = async (options: ArchProjectOptions = {}): Pro
 
     if (fileRecord && outline && (isJsx || outline.startTokenIndex >= 0)) {
       const { tokens } = fileRecord.parsed;
-      const rangeStart = isJsx ? 0 : outline.startTokenIndex;
-      const rangeEnd = isJsx ? tokens.length - 1 : outline.endTokenIndex;
+      const hasRange = outline.startTokenIndex >= 0;
+      const rangeStart = hasRange ? outline.startTokenIndex : 0;
+      const rangeEnd = hasRange ? outline.endTokenIndex : tokens.length - 1;
       const importTargetsAdded = new Set<ArchComponent>();
 
       const addImport = (target: ArchComponent | null, line: number | null): void => {
@@ -1420,13 +1406,17 @@ export const loadArchProjectData = async (options: ArchProjectOptions = {}): Pro
         }
 
         if (imp.bindings.length === 0 && (imp.kind === 'dynamic' || imp.kind === 'require')) {
-          if (!isJsx && (imp.line < tokens[rangeStart].line || imp.line > tokens[rangeEnd].lineEnd)) {
+          const classTokens = tokens.slice(rangeStart, rangeEnd + 1);
+          const isInClass = isJsx
+            ? classTokens.some((tok) => tok.kind === 'string' && tok.value === imp.specifier)
+            : imp.line >= tokens[rangeStart].line && imp.line <= tokens[rangeEnd].lineEnd;
+
+          if (!isInClass) {
             continue;
           }
 
           const named = new Set(
-            tokens
-              .slice(rangeStart, rangeEnd + 1)
+            classTokens
               .filter((tok) => tok.kind === 'identifier')
               .map((tok) => resolveExportedComponent(targetFile, tok.value))
               .filter((target) => target !== null),
@@ -1524,6 +1514,7 @@ export const loadArchProjectData = async (options: ArchProjectOptions = {}): Pro
     routes,
     files,
     fileRecordByPath,
+    moduleExportsByPath,
     methods,
     knownTags,
   };

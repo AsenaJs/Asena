@@ -67,6 +67,7 @@ export const createLayeredRule = <L extends string>(
     }
   }
 
+  const accessByLayer = new Map<string, readonly string[] | undefined>(Object.entries(options.access));
   let unifiedKind: 'component' | 'file' | null = null;
 
   for (const layerName of layerNames) {
@@ -110,7 +111,7 @@ export const createLayeredRule = <L extends string>(
         const violations: ArchViolation[] = [];
 
         for (const [comp, fromLayer] of layerByComponent) {
-          const allowedTargets = new Set<string>(options.access[fromLayer] ?? []);
+          const allowedTargets = new Set<string>(accessByLayer.get(fromLayer) ?? []);
 
           for (const dep of comp.dependencies) {
             for (const target of dep.targets) {
@@ -184,7 +185,7 @@ export const createLayeredRule = <L extends string>(
       const violations: ArchViolation[] = [];
 
       for (const [file, fromLayer] of layerByFile) {
-        const allowedTargets = new Set<string>(options.access[fromLayer] ?? []);
+        const allowedTargets = new Set<string>(accessByLayer.get(fromLayer) ?? []);
 
         for (const edge of collectFileDependencies(data, file, true)) {
           const toLayer = layerByFile.get(edge.target);
@@ -363,7 +364,7 @@ export const createDiagramRule = (
   const { nodes, edges } = parseMermaidDiagram(mermaidText);
 
   for (const nodeId of [...nodes].sort(byText)) {
-    if (!(nodeId in layers)) {
+    if (!Object.hasOwn(layers, nodeId)) {
       throw new Error(`Mermaid diagram references node '${nodeId}' which is missing from the layers map`);
     }
   }
