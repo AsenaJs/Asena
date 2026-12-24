@@ -18,7 +18,7 @@ const isExcludedDirectory = (name: string): boolean => name.startsWith('.') || E
 export const getAllFiles = (dirPath: string, arrayOfFiles: string[] = []): string[] => {
   // Sorted because `readdirSync` order is not defined: without this, which file wins a
   // name collision - or which config is picked up first - can differ between machines
-  const files = fs.readdirSync(dirPath, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+  const files = fs.readdirSync(dirPath, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1));
 
   files.forEach((file) => {
     const filePath = path.join(dirPath, file.name);
