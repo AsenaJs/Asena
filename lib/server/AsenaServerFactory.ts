@@ -119,10 +119,14 @@ export class AsenaServerFactory {
 ------------------------------------------------------------
     `);
 
-    // Read config file
-    const config = await readConfigFile();
+    // Primary source: explicit non-empty `components` wins, then the build-time list
+    // published by `asena build`, then the filesystem scan driven by the config file.
+    const primary = components?.length ? components : getBuildComponents();
 
-    if (!config) {
+    // Read config file
+    const config = primary ? null : await readConfigFile();
+
+    if (!primary && !config) {
       logger.warn('asena-config file not found');
     }
 
@@ -159,10 +163,6 @@ export class AsenaServerFactory {
 
     // `imports` is flattened one level so a package can spread its component list
     const importClasses = imports?.flatMap((entry) => (Array.isArray(entry) ? entry : [entry]));
-
-    // Primary source: explicit non-empty `components` wins, then the build-time list
-    // published by `asena build`, then the filesystem scan driven by the config file.
-    const primary = components?.length ? components : getBuildComponents();
 
     if (primary) {
       const injectableComponents: InjectableComponent[] = primary.map((comp) => {
